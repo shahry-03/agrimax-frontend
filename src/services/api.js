@@ -8,7 +8,8 @@ const API_PREFIX = '/api/v1';
 const FULL_API_URL = `${BASE_URL}${API_PREFIX}`; // Single source of truth
 const IS_DEV = import.meta.env.DEV;
 
-const DEFAULT_TIMEOUT = 15000;
+const DEFAULT_TIMEOUT = 30000;
+const VOICE_TIMEOUT = 30000; // ⚡ 30s for STT + LLM + TTS pipeline to avoid Broken pipe
 const UPLOAD_TIMEOUT = 60000;
 const MAX_RETRIES = 2;
 const RETRY_DELAY = 800;
@@ -22,6 +23,7 @@ export const ErrorCode = {
   UNAUTHORIZED: 'UNAUTHORIZED',
   FORBIDDEN: 'FORBIDDEN',
   NOT_FOUND: 'NOT_FOUND',
+  RATE_LIMIT: 'RATE_LIMIT',
   VALIDATION: 'VALIDATION_ERROR',
   SERVER: 'SERVER_ERROR',
   UNKNOWN: 'UNKNOWN',
@@ -48,6 +50,10 @@ const FRIENDLY_MESSAGES = {
     en: 'The requested item was not found.',
     ur: 'درخواست کردہ چیز نہیں ملی۔',
   },
+  [ErrorCode.RATE_LIMIT]: {
+    en: 'Too many requests. Please wait a moment and try again.',
+    ur: 'بہت زیادہ درخواستیں۔ براہ کرم تھوڑی دیر انتظار کریں۔',
+  },
   [ErrorCode.SERVER]: {
     en: 'Our servers are having issues. Please try again shortly.',
     ur: 'سرورز میں مسئلہ ہے۔ تھوڑی دیر بعد کوشش کریں۔',
@@ -69,7 +75,7 @@ const api = axios.create({
   baseURL: FULL_API_URL,
   headers: { 'Content-Type': 'application/json' },
   timeout: DEFAULT_TIMEOUT,
-  withCredentials: false,
+  withCredentials: true,
 });
 
 // Dedicated client for token refresh — bypasses interceptors entirely
@@ -77,6 +83,7 @@ const refreshClient = axios.create({
   baseURL: FULL_API_URL,
   headers: { 'Content-Type': 'application/json' },
   timeout: DEFAULT_TIMEOUT,
+  withCredentials: true,
 });
 
 // ══════════════════════════════════════════════════════
@@ -126,6 +133,7 @@ export function normalizeError(error) {
   } else if (status === 401) code = ErrorCode.UNAUTHORIZED;
   else if (status === 403) code = ErrorCode.FORBIDDEN;
   else if (status === 404) code = ErrorCode.NOT_FOUND;
+  else if (status === 429) code = ErrorCode.RATE_LIMIT;
   else if (status >= 400 && status < 500) code = ErrorCode.VALIDATION;
   else if (status >= 500) code = ErrorCode.SERVER;
   else code = ErrorCode.UNKNOWN;
@@ -134,10 +142,16 @@ export function normalizeError(error) {
   error.status = status;
   error._isNormalized = true;
 
+  const serverMessageEn =
+    data?.messageEn && data.messageEn !== 'Invalid request'
+      ? data.messageEn
+      : (typeof data?.error === 'string' && data.error.trim() && data.error !== 'BAD_REQUEST'
+          ? data.error
+          : data?.messageEn || data?.error);
+
   error.friendlyMessage = {
     en:
-      data?.messageEn ||
-      data?.error ||
+      serverMessageEn ||
       FRIENDLY_MESSAGES[code]?.en ||
       FRIENDLY_MESSAGES[ErrorCode.UNKNOWN].en,
     ur:
@@ -220,8 +234,8 @@ api.interceptors.response.use(
       return Promise.reject(normalizeError(error));
     }
 
-    // ✅ Precise auth endpoint detection — NOT all /auth/* routes
-    const isAuthEndpoint = /\/auth\/(send-otp|verify-otp|login|register)/.test(url);
+    // ✅ Precise auth endpoint detection — covers farmer & buyer auth routes
+    const isAuthEndpoint = /\/auth\/(farmer\/)?(send-otp|verify-otp)|\/auth\/buyer\//.test(url);
     const isRefreshEndpoint = /\/auth\/refresh/.test(url);
 
     // ─────────────────────────────────────────────
@@ -380,21 +394,51 @@ export const authApi = {
   // Session & Refresh
   refresh: (refreshToken, config = {}) =>
     refreshClient.post('/auth/refresh', { refreshToken }, config),
-  logout: (config = {}) => api.post('/auth/logout', {}, config),
+  logout: (refreshToken = null, config = {}) => {
+    const payload = typeof refreshToken === 'string' && refreshToken
+      ? { refreshToken }
+      : {};
+    const cfg = refreshToken && typeof refreshToken === 'object' ? refreshToken : config;
+    return api.post('/auth/logout', payload, cfg);
+  },
   getProfile: (config = {}) => api.get('/auth/profile', config),
   updateProfile: (data, config = {}) => api.patch('/auth/profile', data, config),
 };
 
 export const voiceApi = {
-  sendCommand: (transcript, sessionId, config = {}) =>
-    api.post('/voice/command', { transcript, sessionId }, config),
+  sendCommand: (transcript, sessionId, contextOrConfig = {}, maybeConfig = {}) => {
+    const isContext =
+      contextOrConfig &&
+      typeof contextOrConfig === 'object' &&
+      ('contextPostId' in contextOrConfig ||
+        'contextBidId' in contextOrConfig ||
+        'contextDealId' in contextOrConfig);
+
+    const context = isContext ? contextOrConfig : {};
+    const config = isContext ? maybeConfig : contextOrConfig;
+
+    const body = { transcript, sessionId };
+    if (context.contextPostId) body.contextPostId = context.contextPostId;
+    if (context.contextBidId) body.contextBidId = context.contextBidId;
+    if (context.contextDealId) body.contextDealId = context.contextDealId;
+
+    return api.post('/voice/command', body, {
+      timeout: VOICE_TIMEOUT,
+      ...config,
+      meta: { longTimeout: true, ...(config.meta || {}) },
+    });
+  },
 
   // ✅ Content-Type deliberately omitted — browser sets multipart boundary
   sendAudio: (formData, config = {}) =>
     api.post('/voice/audio', formData, {
+      timeout: VOICE_TIMEOUT,
       ...config,
       meta: { longTimeout: true, ...(config.meta || {}) },
     }),
+
+  synthesizeSpeech: (text, language = 'en', config = {}) =>
+    api.post('/voice/tts', { text, language }, { timeout: VOICE_TIMEOUT, ...config }),
 };
 
 export const catalogApi = {
@@ -439,6 +483,19 @@ export const walletApi = {
     api.post('/wallet/withdraw', data, config),
 };
 
+export const escrowApi = {
+  dispatch: (dealId, config = {}) => api.post(`/escrow/${dealId}/dispatch`, {}, config),
+  verifyDelivery: (dealId, otp, config = {}) =>
+    api.post(`/escrow/${dealId}/verify-delivery`, { otp }, config),
+  openDispute: (dealId, reason, config = {}) =>
+    api.post(`/escrow/${dealId}/dispute`, { reason }, config),
+  arbitrate: (dealId, releaseToSeller, config = {}) =>
+    api.post(`/escrow/${dealId}/arbitrate`, {}, {
+      ...config,
+      params: { releaseToSeller, ...(config.params || {}) },
+    }),
+};
+
 export const notificationsApi = {
   list: (config = {}) => api.get('/notifications', config),
   getUnread: (config = {}) => api.get('/notifications/unread', config),
@@ -471,11 +528,27 @@ export const userApi = {
 export const devApi = {
   topUpWallet: (amount, config = {}) =>
     api.post('/dev/wallet/topup', { amount }, config),
+  verifyEmail: (email, config = {}) =>
+    api.post(`/dev/users/verify-email?email=${encodeURIComponent(email)}`, {}, config),
 };
 
 export const aiApi = {
   getDailyTip: (config = {}) => api.get('/ai/tip', config),
   getCacheStats: (config = {}) => api.get('/ai/cache/stats', config),
+  getLlmStatus: (config = {}) => api.get('/ai/llm/status', config),
+  getLanguageMetrics: (config = {}) => api.get('/ai/language/metrics', config),
+};
+
+export const ragApi = {
+  ingestDocument: (data, config = {}) => api.post('/ai/rag/documents', data, config),
+  listDocuments: (scope = 'USER', config = {}) =>
+    api.get('/ai/rag/documents', { ...config, params: { scope } }),
+  deleteDocument: (id, config = {}) => api.delete(`/ai/rag/documents/${id}`, config),
+  search: (query, topK = 5, config = {}) =>
+    api.post('/ai/rag/search', { query, topK }, config),
+  getMemory: (config = {}) => api.get('/ai/rag/memory', config),
+  clearMemory: (config = {}) => api.delete('/ai/rag/memory', config),
+  getStats: (config = {}) => api.get('/ai/rag/stats', config),
 };
 
 export default api;

@@ -1,8 +1,6 @@
 import {
-  HiCheckCircle,
   HiMapPin,
   HiArrowRight,
-  HiBanknotes,
   HiClipboardDocumentList,
   HiCalendarDays,
   HiOutlineArrowTrendingUp,

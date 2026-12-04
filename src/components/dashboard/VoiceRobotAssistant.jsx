@@ -4,6 +4,8 @@ import {
   HiSpeakerWave,
   HiExclamationTriangle,
   HiXMark,
+  HiOutlineBolt,
+  HiOutlineShieldCheck,
 } from 'react-icons/hi2';
 import { useShallow } from 'zustand/react/shallow';
 import useChatStore from '../../store/useChatStore';
@@ -276,6 +278,9 @@ export default function VoiceRobotAssistant() {
     isProcessing,
     error,
     setError,
+    wsState,
+    continuousMode,
+    awaitingConfirmation,
   } = useChatStore(
     useShallow((state) => ({
       messages: state.messages,
@@ -284,12 +289,23 @@ export default function VoiceRobotAssistant() {
       isProcessing: state.isProcessing,
       error: state.error,
       setError: state.setError,
+      wsState: state.wsState,
+      continuousMode: state.continuousMode,
+      awaitingConfirmation: state.awaitingConfirmation,
     }))
   );
 
   // Voice & TTS hooks
-  const { startRecording, stopAndProcessAudio, processCommand } = useVoice();
-  const { speak, isSpeaking, cancel: cancelSpeech } = useSpeech();
+  const {
+    startRecording,
+    stopAndProcessAudio,
+    processCommand,
+    startContinuousSession,
+    stopContinuousSession,
+    interruptVoice,
+    cancelDialog,
+  } = useVoice();
+  const { speakWithTts, isSpeaking, cancel: cancelSpeech } = useSpeech();
 
   // Find the latest assistant response
   const latestAssistantMessage = [...messages]
@@ -307,24 +323,42 @@ export default function VoiceRobotAssistant() {
 
   // Toggle voice recording
   const handleMicClick = async () => {
+    if (continuousMode) {
+      if (isSpeaking || isProcessing) {
+        interruptVoice();
+      } else {
+        stopContinuousSession();
+      }
+      return;
+    }
     if (isProcessing) return;
     if (isRecording) {
-      const hint = isUrdu ? 'ur' : 'en';
-      await stopAndProcessAudio(hint);
+      await stopAndProcessAudio();
     } else {
       if (isSpeaking) cancelSpeech();
       await startRecording();
     }
   };
 
-  // Replay speech response
+  const handleToggleContinuous = async () => {
+    if (continuousMode) {
+      stopContinuousSession();
+    } else {
+      await startContinuousSession();
+    }
+  };
+
+  // Replay speech response in the detected spoken language
   const handleReplay = () => {
     if (!latestAssistantMessage) return;
-    const textToSpeak = isUrdu
-      ? latestAssistantMessage.messageUr || latestAssistantMessage.messageEn
-      : latestAssistantMessage.messageEn || latestAssistantMessage.messageUr;
+    const msgLang = (latestAssistantMessage.detectedLanguage || language || 'en').toLowerCase();
+    const textToSpeak =
+      latestAssistantMessage.spokenText ||
+      (msgLang === 'ur'
+        ? latestAssistantMessage.messageUr || latestAssistantMessage.messageEn
+        : latestAssistantMessage.messageEn || latestAssistantMessage.messageUr);
     if (textToSpeak) {
-      speak(textToSpeak, language);
+      speakWithTts(textToSpeak, msgLang);
     }
   };
 
@@ -349,11 +383,14 @@ export default function VoiceRobotAssistant() {
         { label: 'Open Market', query: 'Open marketplace', icon: '🛒' },
       ];
 
-  // Latest spoken response text
+  // Latest spoken response text (prefer spoken language over UI toggle)
+  const responseLang = (latestAssistantMessage?.detectedLanguage || language || 'en').toLowerCase();
+  const isResponseRtl = responseLang === 'ur' || responseLang === 'sd' || responseLang === 'ps';
   const responseText = latestAssistantMessage
-    ? isUrdu
-      ? latestAssistantMessage.messageUr || latestAssistantMessage.messageEn
-      : latestAssistantMessage.messageEn || latestAssistantMessage.messageUr
+    ? latestAssistantMessage.spokenText ||
+      (responseLang === 'ur'
+        ? latestAssistantMessage.messageUr || latestAssistantMessage.messageEn
+        : latestAssistantMessage.messageEn || latestAssistantMessage.messageUr)
     : null;
 
   const resultData = latestAssistantMessage?.result;
@@ -377,19 +414,63 @@ export default function VoiceRobotAssistant() {
           </div>
         </div>
 
-        {/* Audio Speaker Mute/Cancel Indicator */}
-        {isSpeaking && (
+        {/* Controls: Hands-Free Continuous Mode & Audio Speaker Cancel */}
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={cancelSpeech}
-            className="px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-            title="Stop audio playback"
+            onClick={handleToggleContinuous}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+              continuousMode
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border-slate-200'
+            }`}
+            title={isUrdu ? 'مسلسل ہینڈز فری موڈ' : 'Hands-Free Continuous Voice'}
           >
-            <HiStop className="text-xs text-red-600" />
-            <span>{isUrdu ? 'آواز بند کریں' : 'Stop Audio'}</span>
+            <HiOutlineBolt className="text-sm" />
+            <span>
+              {continuousMode
+                ? (isUrdu ? 'ہینڈز فری: آن' : `Live: ${wsState === 'CONTINUOUS_LISTENING' ? 'Listening' : wsState}`)
+                : (isUrdu ? 'ہینڈز فری موڈ' : 'Hands-Free')}
+            </span>
           </button>
-        )}
+
+          {isSpeaking && (
+            <button
+              type="button"
+              onClick={() => {
+                if (continuousMode) interruptVoice();
+                else cancelSpeech();
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              title="Stop audio playback"
+            >
+              <HiStop className="text-xs text-red-600" />
+              <span>{isUrdu ? 'آواز بند کریں' : 'Stop Audio'}</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* ── Voice PIN / Financial Confirmation Banner ── */}
+      {awaitingConfirmation && (
+        <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2 animate-fade-up">
+          <div className="flex items-center gap-2">
+            <HiOutlineShieldCheck className="text-amber-600 text-lg shrink-0" />
+            <span className="font-bold">
+              {isUrdu
+                ? 'مالیاتی تصدیق درکار ہے: اپنا 4 ہندسوں کا وائس پن بولیں یا "ہاں تصدیق کریں" کہیں۔'
+                : 'Financial Confirmation: Speak your 4-digit Voice PIN or say "yes confirm".'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={cancelDialog}
+            className="px-3 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl font-bold cursor-pointer"
+          >
+            {isUrdu ? 'منسوخ کریں' : 'Cancel'}
+          </button>
+        </div>
+      )}
 
       {/* ── Microphone Permission Warning (if blocked) ── */}
       {error && (
@@ -489,7 +570,10 @@ export default function VoiceRobotAssistant() {
                     🔊 {isUrdu ? 'صوتی جواب' : 'Spoken'}
                   </span>
                 </div>
-                <p className="text-sm sm:text-base font-semibold text-[#1F2937] leading-relaxed break-words whitespace-pre-wrap">
+                <p
+                  dir={isResponseRtl ? 'rtl' : 'ltr'}
+                  className="text-sm sm:text-base font-semibold text-[#1F2937] leading-relaxed break-words whitespace-pre-wrap"
+                >
                   {responseText}
                 </p>
               </div>

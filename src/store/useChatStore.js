@@ -352,6 +352,9 @@ export const useChatStore = create(
           messages: fresh,
           awaitingOtp: false,
           pendingPhone: '',
+          wsState: 'IDLE',
+          continuousMode: false,
+          awaitingConfirmation: false,
         });
 
         // Immediate synchronous write (no debounce)
@@ -360,26 +363,18 @@ export const useChatStore = create(
       },
 
       // ─────────────────────────────────
-      // Panel Visibility
+      // Panel Visibility (default closed so main content is never obscured)
       // ─────────────────────────────────
-      isOpen: (() => {
-        if (typeof window === 'undefined') return true;
-        const saved = safeStorage.get(STORAGE_KEYS.PANEL_OPEN);
-        if (saved === 'true') return true;
-        if (saved === 'false') return false;
-        return window.innerWidth >= 1024;
-      })(),
+      isOpen: false,
 
       setOpen: (isOpen) => {
         const val = Boolean(isOpen);
         set({ isOpen: val });
-        safeStorage.set(STORAGE_KEYS.PANEL_OPEN, String(val));
       },
 
       toggleOpen: () => {
         const next = !get().isOpen;
         set({ isOpen: next });
-        safeStorage.set(STORAGE_KEYS.PANEL_OPEN, String(next));
       },
 
       // ─────────────────────────────────
@@ -391,6 +386,9 @@ export const useChatStore = create(
       isSpeaking: false,
       error: null,
       typing: false,
+      wsState: 'IDLE', // IDLE | LISTENING | CONTINUOUS_LISTENING | PROCESSING | SPEAKING | AWAITING_CONFIRMATION | ENDED
+      continuousMode: false,
+      awaitingConfirmation: false,
 
       setRecording: (isRecording) => {
         const val = Boolean(isRecording);
@@ -409,6 +407,10 @@ export const useChatStore = create(
       setProcessing: (isProcessing) => set({ isProcessing: Boolean(isProcessing) }),
       setIsSpeaking: (isSpeaking) => set({ isSpeaking: Boolean(isSpeaking) }),
       setTyping: (typing) => set({ typing: Boolean(typing) }),
+      setWsState: (wsState) => set({ wsState: wsState || 'IDLE' }),
+      setContinuousMode: (continuousMode) => set({ continuousMode: Boolean(continuousMode) }),
+      setAwaitingConfirmation: (awaitingConfirmation) =>
+        set({ awaitingConfirmation: Boolean(awaitingConfirmation) }),
 
       setError: (error) => {
         set({
@@ -432,6 +434,9 @@ export const useChatStore = create(
           isSpeaking: false,
           error: null,
           typing: false,
+          wsState: 'IDLE',
+          continuousMode: false,
+          awaitingConfirmation: false,
         }),
 
       // ─────────────────────────────────
@@ -457,13 +462,16 @@ export const useChatStore = create(
           sessionId: generateSessionId(),
           language: 'ur',
           messages: fresh,
-          isOpen: true,
+          isOpen: false,
           isRecording: false,
           recordingDuration: 0,
           isProcessing: false,
           isSpeaking: false,
           error: null,
           typing: false,
+          wsState: 'IDLE',
+          continuousMode: false,
+          awaitingConfirmation: false,
           awaitingOtp: false,
           pendingPhone: '',
         });

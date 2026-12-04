@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   HiShoppingBag,
@@ -7,7 +7,6 @@ import {
   HiUser,
   HiMicrophone,
   HiHome,
-  HiXMark,
 } from 'react-icons/hi2';
 import useChatStore from '../store/useChatStore';
 import Header from '../components/layout/Header';
@@ -26,47 +25,16 @@ const MOBILE_NAV_ITEMS = [
 export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { language, isOpen, setOpen, isRecording, isProcessing } = useChatStore();
+  const { language, isOpen, setOpen, toggleOpen, isRecording, isProcessing } = useChatStore();
   const isHomePage = location.pathname === '/';
 
-  // 1. Advanced Responsive State (using matchMedia for better performance)
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(max-width: 1023px)').matches : false
-  );
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(max-width: 1023px)');
-    const handleChange = (e) => setIsMobile(e.matches);
-    
-    // Add listener
-    mediaQuery.addEventListener('change', handleChange);
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
-
-  // 2. Sync document dir & lang with Zustand language state
+  // Sync document dir & lang with Zustand language state
   useEffect(() => {
     document.documentElement.dir = language === 'ur' ? 'rtl' : 'ltr';
     document.documentElement.lang = language;
   }, [language]);
 
-  // 3. Industry Standard: Body Scroll Lock when Drawer is Open
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      // Prevent layout shift when scrollbar disappears
-      document.body.style.paddingRight = 'var(--scrollbar-width, 0px)'; 
-    } else {
-      document.body.style.overflow = 'unset';
-      document.body.style.paddingRight = 'unset';
-    }
-    return () => {
-      document.body.style.overflow = 'unset';
-      document.body.style.paddingRight = 'unset';
-    };
-  }, [isOpen]);
-
-  // Close drawer handler
-  const handleCloseDrawer = useCallback(() => setOpen(false), [setOpen]);
+  const handleClosePopover = useCallback(() => setOpen(false), [setOpen]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-emerald-600 selection:text-white antialiased">
@@ -91,51 +59,11 @@ export function MainLayout() {
       </div>
 
       {/* ═══════════════════════════════════════════════════════════
-          DESKTOP DRAWER (Slide-over for Secondary Routes)
+          COMPACT NON-BLOCKING FLOATING CHAT POPOVER
           ═══════════════════════════════════════════════════════════ */}
-      {!isHomePage && isOpen && !isMobile && (
-        <div className="fixed inset-0 z-[100] flex justify-end">
-          {/* Backdrop with blur */}
-          <div
-            className="absolute inset-0 bg-slate-900/20 backdrop-blur-sm transition-opacity duration-300 animate-fade-in"
-            onClick={handleCloseDrawer}
-          />
-
-          {/* Slide-over Panel */}
-          <div className="relative z-10 w-full sm:w-[450px] max-w-full h-full bg-white shadow-2xl animate-slide-left flex flex-col border-l border-slate-200">
-            {/* Custom Close Button for Desktop Drawer */}
-            <div className="absolute top-4 left-4 z-50">
-              <button 
-                onClick={handleCloseDrawer}
-                className="p-2 bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-500 rounded-full transition-colors backdrop-blur-md"
-              >
-                <HiXMark className="text-xl" />
-              </button>
-            </div>
-            <AIChatPanel isDrawer onClose={handleCloseDrawer} />
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════
-          MOBILE DRAWER (Slide-up Bottom Sheet)
-          ═══════════════════════════════════════════════════════════ */}
-      {isMobile && isOpen && (
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end">
-          {/* Backdrop with blur */}
-          <div
-            className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm transition-opacity duration-300 animate-fade-in"
-            onClick={handleCloseDrawer}
-          />
-
-          {/* Bottom Sheet Panel */}
-          <div className="relative z-10 w-full max-h-[90vh] bg-white rounded-t-[2rem] shadow-2xl overflow-hidden animate-slide-up flex flex-col border-t border-slate-200">
-            {/* iOS-Style Drag Handle */}
-            <div className="w-full flex justify-center py-3 bg-white cursor-pointer" onClick={handleCloseDrawer}>
-               <div className="w-12 h-1.5 bg-slate-200 rounded-full" />
-            </div>
-            <AIChatPanel isDrawer onClose={handleCloseDrawer} />
-          </div>
+      {isOpen && (
+        <div className="fixed bottom-36 lg:bottom-24 right-4 sm:right-6 z-[95] w-[320px] max-w-[calc(100vw-2rem)] h-[380px] max-h-[55vh] rounded-2xl shadow-2xl border border-slate-200 overflow-hidden bg-white animate-fade-up">
+          <AIChatPanel isDrawer onClose={handleClosePopover} />
         </div>
       )}
 
@@ -169,10 +97,10 @@ export function MainLayout() {
             );
           })}
 
-          {/* Center Floating Voice Action Button */}
+          {/* Center Floating Voice/Chat Action Button */}
           <button
             type="button"
-            onClick={() => setOpen(true)}
+            onClick={toggleOpen}
             className={`relative flex items-center justify-center w-14 h-14 -mt-8 rounded-full shadow-lg shadow-emerald-600/30 transition-all duration-300 ${
               isRecording 
                 ? 'bg-red-500 animate-pulse ring-4 ring-red-500/20' 
@@ -187,9 +115,9 @@ export function MainLayout() {
       </nav>
 
       {/* ═══════════════════════════════════════════════════════════
-          FLOATING VOICE ASSISTANT (Only on non-home pages & when drawer is closed)
+          FLOATING COMPACT VOICE & CHAT BUTTONS (All non-home pages)
           ═══════════════════════════════════════════════════════════ */}
-      {!isHomePage && !isOpen && <VoiceAssistant />}
+      {!isHomePage && <VoiceAssistant />}
       
     </div>
   );

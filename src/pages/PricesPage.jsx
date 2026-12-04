@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import {
@@ -95,6 +95,9 @@ const formatTime = (timestamp, isUrdu) => {
 
 export default function PricesPage() {
   const navigate = useNavigate();
+  const { crop: cropSlugParam } = useParams();
+  const [searchParams] = useSearchParams();
+  const cropParam = cropSlugParam || searchParams.get('crop') || '';
 
   const { language } = useAppStore(
     useShallow((s) => ({ language: s.language }))
@@ -238,6 +241,21 @@ export default function PricesPage() {
     return list;
   }, [crops, prices, search, sortBy, categoryFilter]);
 
+  // ── Focused crop (when navigated via /prices/:crop or ?crop=...) ──
+  const focusedCrop = useMemo(() => {
+    if (!cropParam || crops.length === 0) return null;
+    const target = cropParam.toLowerCase().trim();
+    const targetSpaced = target.replace(/[-_]+/g, ' ');
+    return crops.find((c) => {
+      const nameEn = (c.nameEn || '').toLowerCase().trim();
+      const slug = nameEn.replace(/[^a-z0-9]+/g, '-');
+      return nameEn === target || nameEn === targetSpaced || slug === target || (c.nameUr || '').trim() === cropParam.trim();
+    }) || null;
+  }, [cropParam, crops]);
+
+  const focusedPrice = focusedCrop ? prices[focusedCrop.id] : null;
+  const focusedMeta = focusedCrop ? (CROP_META[focusedCrop.nameEn] || { emoji: '🌾' }) : null;
+
   // ── Stats ──
   const stats = useMemo(() => {
     const totalCrops = crops.length;
@@ -327,6 +345,84 @@ export default function PricesPage() {
           </div>
         )}
       </header>
+
+      {/* ═══════════════ FOCUSED CROP BANNER (/prices/:crop) ═══════════════ */}
+      {!loading && focusedCrop && (
+        <section
+          aria-label={focusedCrop.nameEn}
+          className="bg-gradient-to-br from-emerald-50 via-white to-teal-50/70 border-2 border-emerald-400 rounded-3xl p-5 sm:p-6 shadow-md motion-safe:animate-fade-up"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-3xl shrink-0">
+                {focusedMeta?.emoji || '🌾'}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-600 text-white">
+                    {isUrdu ? 'منتخب فصل' : 'Requested Crop'}
+                  </span>
+                  {focusedPrice?.marketName && (
+                    <span className="text-xs font-semibold text-emerald-700">
+                      📍 {focusedPrice.marketName}
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 truncate">
+                  {isUrdu ? `${focusedCrop.nameUr} (${focusedCrop.nameEn})` : `${focusedCrop.nameEn}${focusedCrop.nameUr ? ` · ${focusedCrop.nameUr}` : ''}`}
+                </h2>
+                <p className="text-xs text-slate-500 font-medium mt-0.5">
+                  {focusedCrop.unit || 'per 40 kg'}
+                  {focusedPrice?.priceDate ? ` • ${focusedPrice.priceDate}` : ''}
+                </p>
+              </div>
+            </div>
+
+            {focusedPrice ? (
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">
+                    {isUrdu ? 'اوسط ریٹ' : 'Average Price'}
+                  </span>
+                  <span className="text-3xl font-black text-emerald-700 tracking-tight">
+                    {formatPKR(focusedPrice.avgPrice)}
+                  </span>
+                </div>
+                <div className="text-xs space-y-1 text-slate-600 bg-white/90 border border-emerald-200 rounded-2xl px-3.5 py-2.5">
+                  <div>
+                    <span className="text-slate-400 font-semibold">{isUrdu ? 'کم از کم:' : 'Min:'} </span>
+                    <span className="font-bold text-slate-800">{formatPKR(focusedPrice.minPrice)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-semibold">{isUrdu ? 'زیادہ سے زیادہ:' : 'Max:'} </span>
+                    <span className="font-bold text-slate-800">{formatPKR(focusedPrice.maxPrice)}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/prices')}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer transition-colors"
+                >
+                  {isUrdu ? 'تمام فصلیں' : 'View All'}
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-semibold text-slate-500">
+                  {isUrdu ? 'آج کی قیمت دستیاب نہیں' : 'Price not available today'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => navigate('/prices')}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  {isUrdu ? 'تمام فصلیں' : 'View All'}
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* ═══════════════ ERROR ═══════════════ */}
       {error && (
@@ -490,6 +586,8 @@ export default function PricesPage() {
             const isUp = trend.direction === 'up';
             const isDown = trend.direction === 'down';
 
+            const isFocused = focusedCrop && focusedCrop.id === crop.id;
+
             return (
               <article
                 key={crop.id}
@@ -503,7 +601,9 @@ export default function PricesPage() {
                   }
                 }}
                 className={`group relative bg-white border rounded-2xl p-5 shadow-sm transition-all duration-300 motion-safe:animate-fade-up [animation-fill-mode:both] ${
-                  hasPrice
+                  isFocused
+                    ? 'border-emerald-500 ring-2 ring-emerald-500/30 shadow-lg cursor-pointer'
+                    : hasPrice
                     ? 'border-slate-200 hover:shadow-xl hover:border-emerald-300 hover:-translate-y-0.5 cursor-pointer'
                     : 'border-slate-200 opacity-70'
                 }`}

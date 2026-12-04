@@ -3,12 +3,17 @@ import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import useChatStore from '../store/useChatStore';
 import useAppStore from '../store/useAppStore';
+import { authApi } from '../services/api';
 import voiceService from '../services/voiceService';
+import VoiceWebSocketClient from '../services/voiceSocket';
 import useSpeech from './useSpeech';
 import useVoiceAction from './useVoiceAction';
 
 // --- Constants ---
 const MAX_RECORDING_DURATION_MS = 30000;
+const MAX_CONTINUOUS_UTTERANCE_MS = 15000;
+const VAD_SILENCE_MS = 1400;
+const VAD_RMS_THRESHOLD = 0.018;
 const AUDIO_BITRATE = 64000; // ✅ Improved from 16000 for better STT accuracy
 const AUDIO_MIME_TYPES = [
   'audio/webm;codecs=opus',
@@ -24,6 +29,55 @@ function getSupportedMimeType() {
     if (MediaRecorder.isTypeSupported(type)) return type;
   }
   return '';
+}
+
+// Module-level continuous WS session manager so multiple useVoice() consumers stay in sync
+const continuousSession = {
+  client: null,
+  stream: null,
+  audioCtx: null,
+  analyser: null,
+  sourceNode: null,
+  vadInterval: null,
+  utteranceRecorder: null,
+  utteranceChunks: [],
+  isSpeakingUtterance: false,
+  speechStartAt: 0,
+  lastVoiceAt: 0,
+  active: false,
+  wsState: 'IDLE',
+};
+
+function teardownContinuousResources() {
+  continuousSession.active = false;
+  continuousSession.isSpeakingUtterance = false;
+  if (continuousSession.vadInterval) {
+    clearInterval(continuousSession.vadInterval);
+    continuousSession.vadInterval = null;
+  }
+  if (continuousSession.utteranceRecorder && continuousSession.utteranceRecorder.state !== 'inactive') {
+    try { continuousSession.utteranceRecorder.stop(); } catch {}
+  }
+  continuousSession.utteranceRecorder = null;
+  continuousSession.utteranceChunks = [];
+  if (continuousSession.sourceNode) {
+    try { continuousSession.sourceNode.disconnect(); } catch {}
+    continuousSession.sourceNode = null;
+  }
+  if (continuousSession.audioCtx) {
+    try { continuousSession.audioCtx.close(); } catch {}
+    continuousSession.audioCtx = null;
+  }
+  continuousSession.analyser = null;
+  if (continuousSession.stream) {
+    continuousSession.stream.getTracks().forEach((t) => t.stop());
+    continuousSession.stream = null;
+  }
+  if (continuousSession.client) {
+    continuousSession.client.disconnect();
+    continuousSession.client = null;
+  }
+  continuousSession.wsState = 'IDLE';
 }
 
 export function useVoice() {
@@ -48,11 +102,17 @@ export function useVoice() {
     isProcessing,
     awaitingOtp,
     pendingPhone,
+    wsState,
+    continuousMode,
+    awaitingConfirmation,
     setRecording,
     setRecordingDuration,
     setProcessing,
     setError,
     setAwaitingOtp,
+    setWsState,
+    setContinuousMode,
+    setAwaitingConfirmation,
     addMessage,
   } = useChatStore(
     useShallow((state) => ({
@@ -63,17 +123,23 @@ export function useVoice() {
       isProcessing: state.isProcessing,
       awaitingOtp: state.awaitingOtp,
       pendingPhone: state.pendingPhone,
+      wsState: state.wsState,
+      continuousMode: state.continuousMode,
+      awaitingConfirmation: state.awaitingConfirmation,
       setRecording: state.setRecording,
       setRecordingDuration: state.setRecordingDuration,
       setProcessing: state.setProcessing,
       setError: state.setError,
       setAwaitingOtp: state.setAwaitingOtp,
+      setWsState: state.setWsState,
+      setContinuousMode: state.setContinuousMode,
+      setAwaitingConfirmation: state.setAwaitingConfirmation,
       addMessage: state.addMessage,
     }))
   );
 
-  const { login } = useAppStore();
-  const { speak, playAudioBase64, cancel: cancelSpeech } = useSpeech();
+  const { login, logout } = useAppStore();
+  const { speak, speakWithTts, playAudioBase64, cacheAudio, unlockAudio, cancel: cancelSpeech } = useSpeech();
   const { executeAction } = useVoiceAction();
 
   const [isSupported] = useState(() => {
@@ -100,7 +166,8 @@ export function useVoice() {
     return () => {
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
       if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
-      if (abortControllerRef.current) abortControllerRef.current.abort();
+      // NOTE: Do not abort abortControllerRef on component unmount to prevent cutting
+      // the TCP pipe while backend STT/LLM/TTS is processing (prevents Broken pipe).
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
       }
@@ -160,48 +227,89 @@ export function useVoice() {
     }
   }, [setError]);
 
-  const handleVoiceResponse = useCallback(async (response) => {
-    const data = response?.data;
+  const handleVoiceResponse = useCallback(async (response, { onPlaybackDone = null } = {}) => {
+    const data = response?.data || response;
     const transcriptText = data?.transcript || '';
     const intent = data?.intent || 'UNKNOWN';
     const result = data?.result || null;
     const confidence = data?.confidence || null;
-    const detectedLanguage = data?.detectedLanguage || null;
+    const rawDetected = data?.detectedLanguage || data?.language || response?.detectedLanguage || response?.language || null;
+    const replyLang = (rawDetected || language || 'en').toLowerCase().split('-')[0];
+    const spokenText =
+      data?.spokenText ||
+      data?.messageLocalized ||
+      response?.spokenText ||
+      response?.messageLocalized ||
+      (replyLang === 'ur'
+        ? response?.messageUr || response?.messageEn
+        : response?.messageEn || response?.messageUr);
     const serverAudio = data?.audio || response?.audio;
 
-    if (response?.isAudioCommand) {
-      addMessage({
-        sender: 'user',
-        text: transcriptText.trim() || (language === 'ur' ? '🎤 صوتی پیغام' : '🎤 Voice Command'),
-      });
+    // Strip bulky base64 audio before storing message in persisted chat store
+    let storableData = data;
+    if (data && typeof data === 'object' && 'audio' in data) {
+      const { audio: _omitAudio, ...restData } = data;
+      storableData = restData;
+    }
+
+    if (response?.isAudioCommand || transcriptText) {
+      if (response?.isAudioCommand || response?.type === 'response') {
+        addMessage({
+          sender: 'user',
+          text: transcriptText.trim() || (replyLang === 'ur' ? '🎤 صوتی پیغام' : '🎤 Voice Command'),
+        });
+      }
     }
 
     addMessage({
       sender: 'assistant',
       messageEn: response?.messageEn,
       messageUr: response?.messageUr,
+      spokenText,
       intent,
       confidence,
-      detectedLanguage,
+      detectedLanguage: replyLang,
       result,
-      data,
+      data: storableData,
       success: response?.success,
     });
 
-    // Prefer server-side synthesized TTS audio; fallback to browser speech synthesis
-    let audioPlayed = false;
-    if (serverAudio?.base64) {
-      audioPlayed = playAudioBase64(serverAudio.base64, serverAudio.format || 'audio/mp3');
+    if (typeof data?.awaitingConfirmation === 'boolean') {
+      setAwaitingConfirmation(data.awaitingConfirmation);
     }
 
-    if (!audioPlayed) {
-      const speechText = language === 'ur'
-        ? response?.messageUr || response?.messageEn
-        : response?.messageEn || response?.messageUr;
-
-      if (speechText) {
-        try { speak(speechText, language); } catch { /* ignore TTS error */ }
+    // Prefer server-side synthesized TTS audio; auto-fallback to /voice/tts or browser SpeechSynthesis
+    const speakFallback = () => {
+      if (spokenText) {
+        try {
+          speakWithTts(spokenText, replyLang, onPlaybackDone);
+        } catch {
+          try {
+            speak(spokenText, replyLang, onPlaybackDone);
+          } catch {
+            if (typeof onPlaybackDone === 'function') onPlaybackDone();
+          }
+        }
+      } else if (typeof onPlaybackDone === 'function') {
+        onPlaybackDone();
       }
+    };
+
+    let audioStarted = false;
+    if (serverAudio?.base64) {
+      if (spokenText) {
+        cacheAudio(spokenText, replyLang, serverAudio.base64, serverAudio.format || 'audio/mpeg');
+      }
+      audioStarted = playAudioBase64(
+        serverAudio.base64,
+        serverAudio.format || 'audio/mpeg',
+        onPlaybackDone,
+        () => speak(spokenText, replyLang, onPlaybackDone)
+      );
+    }
+
+    if (!audioStarted) {
+      speakFallback();
     }
 
     if (intent === 'LOGIN' && response?.success) {
@@ -213,12 +321,16 @@ export function useVoice() {
       if (result.refreshToken) {
         localStorage.setItem('agrimax_refresh_token', result.refreshToken);
       }
+      const resolvedRole =
+        (result.role && result.role !== 'ANONYMOUS' ? result.role : null) ||
+        (data?.userRole && data.userRole !== 'ANONYMOUS' ? data.userRole : null) ||
+        'FARMER';
       login(
         {
           id: result.userId,
           name: result.name || 'Farmer',
           phone: pendingPhone || result.phoneNumber || '',
-          role: result.role || data?.userRole || 'FARMER',
+          role: resolvedRole,
         },
         result.accessToken,
         result.refreshToken
@@ -230,11 +342,36 @@ export function useVoice() {
       );
     }
 
-    executeAction(result, intent);
+    const isLogoutIntent =
+      intent === 'LOGOUT' ||
+      result?.loggedOut === true ||
+      data?.uiAction?.params?.action === 'logout' ||
+      response?.uiAction?.params?.action === 'logout';
+
+    if (isLogoutIntent && response?.success !== false) {
+      const currentRefreshToken = useAppStore.getState().refreshToken;
+      authApi.logout(currentRefreshToken).catch(() => {});
+      logout();
+      setAwaitingOtp(false, '');
+      setAwaitingConfirmation(false);
+      useChatStore.getState().setOpen(false);
+      if (continuousSession.active) {
+        teardownContinuousResources();
+        setWsState('IDLE');
+        setContinuousMode(false);
+      }
+      toast.success(
+        replyLang === 'ur' ? 'آپ کامیابی سے لاگ آؤٹ ہو گئے ہیں۔' : 'Logged out successfully!',
+        { icon: '👋', id: 'voice-logout-toast' }
+      );
+    }
+
+    executeAction(result, intent, data?.uiAction || response?.uiAction);
     return response;
-  }, [addMessage, executeAction, language, login, pendingPhone, playAudioBase64, setAwaitingOtp, speak]);
+  }, [addMessage, cacheAudio, executeAction, language, login, logout, pendingPhone, playAudioBase64, setAwaitingConfirmation, setAwaitingOtp, setContinuousMode, setWsState, speak, speakWithTts]);
 
   const stopRecording = useCallback(() => {
+    unlockAudio();
     return new Promise((resolve) => {
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
@@ -270,33 +407,59 @@ export function useVoice() {
         resolve(blob);
       }
     });
-  }, [setRecording, releaseMicrophone]);
+  }, [unlockAudio, setRecording, releaseMicrophone]);
 
   const processAudio = useCallback(async (blob, preferredLangHint = null) => {
     if (!blob || blob.size === 0) return null;
 
+    unlockAudio();
     cancelSpeech();
     setProcessing(true);
     setError(null);
 
-    // ✅ NEW: Fresh AbortController for this request
-    abortControllerRef.current = new AbortController();
+    // ⚡ Setup AbortController with 30s timeout guard to prevent premature disconnect & Broken pipe
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const timeoutId = setTimeout(() => {
+      if (abortControllerRef.current === controller) {
+        controller.abort();
+      }
+    }, 30000);
 
-    const hint = preferredLangHint || (language === 'ur' ? 'ur' : language === 'en' ? 'en' : undefined);
+    const hint = preferredLangHint || undefined;
 
     try {
       const response = await voiceService.sendAudioCommand({
         audioBlob: blob,
         sessionId,
         languageHint: hint,
-        signal: abortControllerRef.current.signal, // ✅ Pass signal
+        signal: controller.signal,
       });
+
+      clearTimeout(timeoutId);
+
+      if (response?.error === 'TIMEOUT' || response?.isTimeout) {
+        toast.error(
+          language === 'ur'
+            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
+            : 'Request timed out (30s). Please try again.'
+        );
+        return null;
+      }
+      if (response?.error === 'ABORTED' || response?.isAborted) {
+        return null;
+      }
 
       if (response) response.isAudioCommand = true;
       return await handleVoiceResponse(response);
     } catch (err) {
-      if (err.name === 'AbortError') {
-        console.info('[useVoice] Request aborted by user');
+      clearTimeout(timeoutId);
+      if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+        toast.error(
+          language === 'ur'
+            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
+            : 'Request timed out (30s). Please try again.'
+        );
         return null;
       }
       console.error('[useVoice] Audio processing error:', err);
@@ -305,10 +468,13 @@ export function useVoice() {
         ur: 'کمانڈ پر عمل نہیں ہو سکا۔ دوبارہ کوشش کریں۔',
       });
     } finally {
+      clearTimeout(timeoutId);
       setProcessing(false);
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-  }, [cancelSpeech, handleVoiceResponse, language, sessionId, setError, setProcessing]);
+  }, [unlockAudio, cancelSpeech, handleVoiceResponse, language, sessionId, setError, setProcessing]);
 
   const stopAndProcessAudio = useCallback(async (preferredLangHint = null) => {
     const blob = await stopRecording();
@@ -327,6 +493,7 @@ export function useVoice() {
     isStartingRef.current = true;
 
     try {
+      unlockAudio();
       cancelSpeech();
       setError(null);
 
@@ -395,7 +562,7 @@ export function useVoice() {
     } finally {
       isStartingRef.current = false; // ✅ Always reset
     }
-  }, [cancelSpeech, requestMicPermission, setError, setRecording, setRecordingDuration, stopRecording, stopAndProcessAudio, releaseMicrophone, isRecording]);
+  }, [unlockAudio, cancelSpeech, requestMicPermission, setError, setRecording, setRecordingDuration, stopRecording, stopAndProcessAudio, releaseMicrophone, isRecording]);
 
   const cancelRecording = useCallback(() => {
     if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
@@ -418,15 +585,23 @@ export function useVoice() {
     setRecordingDuration(0);
   }, [setRecording, setRecordingDuration, releaseMicrophone]);
 
-  const processCommand = useCallback(async (text) => {
+  const processCommand = useCallback(async (text, context = {}) => {
     if (!text?.trim()) return;
 
     const trimmedText = text.trim();
+    unlockAudio();
     cancelSpeech();
     setProcessing(true);
     setError(null);
 
-    abortControllerRef.current = new AbortController();
+    // ⚡ Setup AbortController with 30s timeout guard
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const timeoutId = setTimeout(() => {
+      if (abortControllerRef.current === controller) {
+        controller.abort();
+      }
+    }, 30000);
 
     addMessage({ sender: 'user', text: trimmedText });
 
@@ -434,12 +609,35 @@ export function useVoice() {
       const response = await voiceService.sendTextCommand({
         transcript: trimmedText,
         sessionId,
-        signal: abortControllerRef.current.signal,
+        signal: controller.signal,
+        contextPostId: context?.contextPostId,
+        contextBidId: context?.contextBidId,
+        contextDealId: context?.contextDealId,
       });
+
+      clearTimeout(timeoutId);
+
+      if (response?.error === 'TIMEOUT' || response?.isTimeout) {
+        toast.error(
+          language === 'ur'
+            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
+            : 'Request timed out (30s). Please try again.'
+        );
+        return null;
+      }
+      if (response?.error === 'ABORTED' || response?.isAborted) {
+        return null;
+      }
+
       return await handleVoiceResponse(response);
     } catch (err) {
-      if (err.name === 'AbortError') {
-        console.info('[useVoice] Text command aborted');
+      clearTimeout(timeoutId);
+      if (err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
+        toast.error(
+          language === 'ur'
+            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
+            : 'Request timed out (30s). Please try again.'
+        );
         return null;
       }
       console.error('[useVoice] Text command processing error:', err);
@@ -448,10 +646,240 @@ export function useVoice() {
         ur: 'کمانڈ پر عمل نہیں ہو سکا۔ دوبارہ کوشش کریں۔',
       });
     } finally {
+      clearTimeout(timeoutId);
       setProcessing(false);
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-  }, [addMessage, cancelSpeech, handleVoiceResponse, sessionId, setError, setProcessing]);
+  }, [addMessage, unlockAudio, cancelSpeech, handleVoiceResponse, language, sessionId, setError, setProcessing]);
+
+  const stopContinuousSession = useCallback(() => {
+    try {
+      if (continuousSession.client?.isConnected()) {
+        continuousSession.client.stopListening();
+      }
+    } catch {}
+    cancelSpeech();
+    teardownContinuousResources();
+    setContinuousMode(false);
+    setWsState('IDLE');
+    setRecording(false);
+    setProcessing(false);
+    setAwaitingConfirmation(false);
+  }, [cancelSpeech, setAwaitingConfirmation, setContinuousMode, setProcessing, setRecording, setWsState]);
+
+  const interruptVoice = useCallback(() => {
+    cancelSpeech();
+    if (continuousSession.client?.isConnected()) {
+      continuousSession.client.interrupt();
+    }
+  }, [cancelSpeech]);
+
+  const cancelDialog = useCallback(() => {
+    cancelSpeech();
+    setAwaitingConfirmation(false);
+    if (continuousSession.client?.isConnected()) {
+      continuousSession.client.cancelDialog();
+    }
+  }, [cancelSpeech, setAwaitingConfirmation]);
+
+  const startContinuousSession = useCallback(async (preferredLangHint = null) => {
+    if (continuousSession.active) return true;
+    if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      setError({
+        en: 'Continuous voice mode is not supported in this browser.',
+        ur: 'یہ براؤزر مسلسل صوتی موڈ کو سپورٹ نہیں کرتا۔',
+      });
+      return false;
+    }
+
+    cancelSpeech();
+    setError(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: 16000,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
+      continuousSession.stream = stream;
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioCtx();
+      const sourceNode = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      sourceNode.connect(analyser);
+
+      continuousSession.audioCtx = audioCtx;
+      continuousSession.sourceNode = sourceNode;
+      continuousSession.analyser = analyser;
+
+      const client = new VoiceWebSocketClient({
+        onStateChange: (nextState) => {
+          continuousSession.wsState = nextState;
+          setWsState(nextState);
+          setProcessing(nextState === 'PROCESSING');
+          setAwaitingConfirmation(nextState === 'AWAITING_CONFIRMATION');
+          setRecording(
+            nextState === 'LISTENING' ||
+            nextState === 'CONTINUOUS_LISTENING' ||
+            nextState === 'AWAITING_CONFIRMATION'
+          );
+          if (nextState === 'DISCONNECTED' || nextState === 'ENDED') {
+            teardownContinuousResources();
+            setContinuousMode(false);
+            setRecording(false);
+          }
+        },
+        onResponse: (msg) => {
+          handleVoiceResponse(msg, {
+            onPlaybackDone: () => {
+              if (continuousSession.client?.isConnected()) {
+                continuousSession.client.notifyPlaybackDone();
+              }
+            },
+          });
+        },
+        onError: (errMsg) => {
+          const msgText = errMsg?.message || (language === 'ur' ? 'صوتی رابطے میں خرابی' : 'Voice stream error');
+          if (errMsg?.code && errMsg.code !== 'EMPTY_TRANSCRIPT') {
+            toast.error(msgText, { id: 'ws-voice-err' });
+          }
+        },
+        onSessionEnd: () => {
+          cancelSpeech();
+          teardownContinuousResources();
+          setContinuousMode(false);
+          setWsState('ENDED');
+          setRecording(false);
+          setProcessing(false);
+          setAwaitingConfirmation(false);
+        },
+      });
+
+      await client.connect();
+      continuousSession.client = client;
+      continuousSession.active = true;
+      setContinuousMode(true);
+
+      const hint = preferredLangHint || null;
+      client.startSession({
+        sessionId,
+        languageHint: hint,
+        token: useAppStore.getState().token || null,
+        continuous: true,
+      });
+
+      const mimeType = getSupportedMimeType();
+      const timeDomain = new Float32Array(analyser.fftSize);
+
+      const startUtteranceRecorder = () => {
+        if (!continuousSession.active || !continuousSession.stream) return;
+        const options = { audioBitsPerSecond: AUDIO_BITRATE };
+        if (mimeType) options.mimeType = mimeType;
+        const rec = new MediaRecorder(continuousSession.stream, options);
+        continuousSession.utteranceChunks = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            continuousSession.utteranceChunks.push(ev.data);
+          }
+        };
+        rec.onstop = async () => {
+          const finalMime = rec.mimeType || mimeType || 'audio/webm';
+          const blob = new Blob(continuousSession.utteranceChunks, { type: finalMime });
+          continuousSession.utteranceChunks = [];
+          if (!continuousSession.active || blob.size === 0) return;
+          if (!continuousSession.client?.isConnected()) return;
+          try {
+            const buf = await blob.arrayBuffer();
+            continuousSession.client.sendAudioChunk(buf);
+            continuousSession.client.finishUtterance(finalMime, true);
+          } catch (e) {
+            console.warn('[useVoice] Failed to send WS utterance:', e);
+          }
+        };
+        continuousSession.utteranceRecorder = rec;
+        rec.start(200);
+      };
+
+      const stopUtteranceRecorder = () => {
+        continuousSession.isSpeakingUtterance = false;
+        const rec = continuousSession.utteranceRecorder;
+        continuousSession.utteranceRecorder = null;
+        if (rec && rec.state !== 'inactive') {
+          try { rec.stop(); } catch {}
+        }
+      };
+
+      continuousSession.vadInterval = setInterval(() => {
+        if (!continuousSession.active || !continuousSession.analyser) return;
+        continuousSession.analyser.getFloatTimeDomainData(timeDomain);
+        let sumSq = 0;
+        for (let i = 0; i < timeDomain.length; i += 1) {
+          sumSq += timeDomain[i] * timeDomain[i];
+        }
+        const rms = Math.sqrt(sumSq / timeDomain.length);
+        const now = Date.now();
+        const state = continuousSession.wsState;
+
+        if (rms > VAD_RMS_THRESHOLD) {
+          continuousSession.lastVoiceAt = now;
+          // Barge-in if AI is speaking or processing
+          if (state === 'SPEAKING' || state === 'PROCESSING') {
+            cancelSpeech();
+            continuousSession.client?.interrupt();
+            return;
+          }
+          if (
+            !continuousSession.isSpeakingUtterance &&
+            (state === 'CONTINUOUS_LISTENING' || state === 'LISTENING' || state === 'AWAITING_CONFIRMATION')
+          ) {
+            continuousSession.isSpeakingUtterance = true;
+            continuousSession.speechStartAt = now;
+            startUtteranceRecorder();
+          }
+        } else if (continuousSession.isSpeakingUtterance) {
+          const silenceDuration = now - continuousSession.lastVoiceAt;
+          const totalDuration = now - continuousSession.speechStartAt;
+          if (silenceDuration >= VAD_SILENCE_MS || totalDuration >= MAX_CONTINUOUS_UTTERANCE_MS) {
+            stopUtteranceRecorder();
+          }
+        }
+      }, 100);
+
+      toast.success(
+        language === 'ur' ? 'ہینڈز فری وائس موڈ آن ہو گیا' : 'Hands-free voice mode active',
+        { icon: '🎙️', id: 'ws-continuous-on' }
+      );
+      return true;
+    } catch (err) {
+      console.error('[useVoice] Continuous mode error:', err);
+      teardownContinuousResources();
+      setContinuousMode(false);
+      setWsState('IDLE');
+      setError({
+        en: 'Could not start hands-free voice session.',
+        ur: 'مسلسل صوتی سیشن شروع نہیں ہو سکا۔',
+      });
+      return false;
+    }
+  }, [
+    cancelSpeech,
+    handleVoiceResponse,
+    language,
+    sessionId,
+    setAwaitingConfirmation,
+    setContinuousMode,
+    setError,
+    setProcessing,
+    setRecording,
+    setWsState,
+  ]);
 
   return {
     isSupported,
@@ -460,12 +888,19 @@ export function useVoice() {
     isProcessing,
     awaitingOtp,
     pendingPhone,
+    wsState,
+    continuousMode,
+    awaitingConfirmation,
     startRecording,
     stopRecording,
     stopAndProcessAudio,
     cancelRecording,
     processAudio,
     processCommand,
+    startContinuousSession,
+    stopContinuousSession,
+    interruptVoice,
+    cancelDialog,
     isListening: isRecording,
     startListening: startRecording,
     stopListening: stopAndProcessAudio,

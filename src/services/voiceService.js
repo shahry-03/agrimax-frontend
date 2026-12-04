@@ -6,7 +6,7 @@ import { voiceApi } from './api';
 const MAX_AUDIO_SIZE_MB = 10;
 const MAX_AUDIO_SIZE_BYTES = MAX_AUDIO_SIZE_MB * 1024 * 1024;
 const MAX_TEXT_LENGTH = 1000;
-const VALID_LANGUAGE_HINTS = new Set(['ur', 'en']);
+const VALID_LANGUAGE_HINTS = new Set(['ur', 'en', 'sd', 'pa', 'ps']);
 
 // ══════════════════════════════════════════════════════
 // Helpers
@@ -28,6 +28,14 @@ function isAbortError(error) {
     error?.code === 'ERR_CANCELED' ||
     error?.name === 'CanceledError' ||  // Axios v1.x
     error?.name === 'AbortError'        // Fetch / signal.throwIfAborted
+  );
+}
+
+function isTimeoutError(error) {
+  return (
+    error?.code === 'ECONNABORTED' ||
+    error?.name === 'TimeoutError' ||
+    error?.message?.toLowerCase().includes('timeout')
   );
 }
 
@@ -82,6 +90,19 @@ const ABORTED_RESULT = {
   isAborted: true,
 };
 
+const TIMEOUT_RESULT = {
+  success: false,
+  messageEn: 'Voice request timed out (30s). Please try again.',
+  messageUr: 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔',
+  data: null,
+  intent: null,
+  confidence: null,
+  detectedLanguage: null,
+  transcript: '',
+  error: 'TIMEOUT',
+  isTimeout: true,
+};
+
 /**
  * Normalize a successful/parsed backend response
  */
@@ -103,14 +124,30 @@ function normalizeResponse(resData) {
     (typeof resData.transcript === 'string' && resData.transcript) ||
     '';
 
+  const detectedLang =
+    data?.detectedLanguage ||
+    data?.language ||
+    resData.detectedLanguage ||
+    resData.language ||
+    null;
+
+  const spokenText =
+    data?.spokenText ||
+    data?.messageLocalized ||
+    resData.spokenText ||
+    resData.messageLocalized ||
+    '';
+
   return {
     success: resData.success !== false,
     messageEn: typeof resData.messageEn === 'string' ? resData.messageEn : '',
     messageUr: typeof resData.messageUr === 'string' ? resData.messageUr : '',
+    spokenText: typeof spokenText === 'string' ? spokenText : '',
+    messageLocalized: typeof spokenText === 'string' ? spokenText : '',
     data,
     intent: data?.intent || resData.intent || null,
     confidence: data?.confidence ?? resData.confidence ?? null,
-    detectedLanguage: data?.detectedLanguage || resData.detectedLanguage || null,
+    detectedLanguage: detectedLang,
     transcript,
     error: null,
     isAborted: false,
@@ -215,6 +252,7 @@ export const voiceService = {
       // ⚠️ Single call — NO RETRY (non-idempotent POST)
       const response = await voiceApi.sendAudio(formData, {
         signal,
+        timeout: 30000, // ⚡ 30 seconds (avoids 5-15s premature client disconnect)
         onUploadProgress: onProgress
           ? (evt) => {
               // ✅ Safe: callback errors won't break the upload
@@ -233,6 +271,7 @@ export const voiceService = {
 
       return { ...normalizeResponse(response.data), requestId };
     } catch (error) {
+      if (isTimeoutError(error)) return { ...TIMEOUT_RESULT, requestId };
       if (isAbortError(error)) return ABORTED_RESULT;
 
       if (import.meta.env.DEV) {
@@ -248,7 +287,7 @@ export const voiceService = {
    * ⚠️ NO AUTO-RETRY: Same reason as audio — side effects possible.
    */
   async sendTextCommand(params, maybeSessionId, maybeSignal) {
-    let transcript, sessionId, signal;
+    let transcript, sessionId, signal, contextPostId, contextBidId, contextDealId;
 
     if (typeof params === 'string') {
       transcript = params;
@@ -258,6 +297,9 @@ export const voiceService = {
       transcript = params.transcript;
       sessionId = params.sessionId;
       signal = params.signal;
+      contextPostId = params.contextPostId;
+      contextBidId = params.contextBidId;
+      contextDealId = params.contextDealId;
     }
 
     // ── Early abort check ──
@@ -294,9 +336,15 @@ export const voiceService = {
     const requestId = generateRequestId();
 
     try {
+      const context = {};
+      if (contextPostId) context.contextPostId = contextPostId;
+      if (contextBidId) context.contextBidId = contextBidId;
+      if (contextDealId) context.contextDealId = contextDealId;
+
       // ⚠️ Single call — NO RETRY (non-idempotent POST)
-      const response = await voiceApi.sendCommand(cleanTranscript, sessionId, {
+      const response = await voiceApi.sendCommand(cleanTranscript, sessionId, context, {
         signal,
+        timeout: 30000, // ⚡ 30 seconds for LLM + TTS pipeline
       });
 
       const normalized = normalizeResponse(response.data);
@@ -306,6 +354,7 @@ export const voiceService = {
         transcript: normalized.transcript || cleanTranscript,
       };
     } catch (error) {
+      if (isTimeoutError(error)) return { ...TIMEOUT_RESULT, requestId };
       if (isAbortError(error)) return ABORTED_RESULT;
 
       if (import.meta.env.DEV) {

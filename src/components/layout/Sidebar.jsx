@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import {
   HiHome,
   HiShoppingCart,
@@ -8,14 +8,18 @@ import {
   HiCog6Tooth,
   HiQuestionMarkCircle,
   HiSparkles,
+  HiBell,
+  HiShieldCheck,
 } from 'react-icons/hi2';
 import useAppStore from '../../store/useAppStore';
+import useChatStore from '../../store/useChatStore';
 
 const SIDEBAR_ITEMS = [
   { path: '/', icon: HiHome, labelEn: 'Home', labelUr: 'ہوم' },
   { path: '/marketplace', icon: HiShoppingCart, labelEn: 'Marketplace', labelUr: 'مارکیٹ' },
   { path: '/prices', icon: HiChartBar, labelEn: 'Mandi Prices', labelUr: 'قیمتیں' },
   { path: '/wallet', icon: HiWallet, labelEn: 'Wallet', labelUr: 'والیٹ' },
+  { path: '/notifications', icon: HiBell, labelEn: 'Notifications', labelUr: 'اطلاعات' },
 ];
 
 const BOTTOM_ITEMS = [
@@ -24,8 +28,13 @@ const BOTTOM_ITEMS = [
 ];
 
 export default function Sidebar() {
-  const { language } = useAppStore();
-  const navigate = useNavigate();
+  const { language, user } = useAppStore();
+  const setChatOpen = useChatStore((s) => s.setOpen);
+  const isAdmin = user?.role === 'ADMIN';
+
+  const navItems = isAdmin
+    ? [...SIDEBAR_ITEMS, { path: '/admin', icon: HiShieldCheck, labelEn: 'Admin Panel', labelUr: 'ایڈمن پینل' }]
+    : SIDEBAR_ITEMS;
 
   // Helper to render a single Nav Item beautifully
   const renderNavItem = (item) => {
@@ -85,7 +94,7 @@ export default function Sidebar() {
           {language === 'ur' ? 'مینو' : 'MAIN MENU'}
         </p>
         <nav className="space-y-1.5" aria-label="Main sidebar navigation">
-          {SIDEBAR_ITEMS.map(renderNavItem)}
+          {navItems.map(renderNavItem)}
         </nav>
 
         <div className="my-6 border-t border-slate-100/80 mx-3" />
@@ -100,7 +109,7 @@ export default function Sidebar() {
 
       {/* ── Bottom Promo/Support Card ── */}
       <div className="mt-auto pt-4 px-1">
-        <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-4 shadow-lg group cursor-pointer" onClick={() => navigate('/support')}>
+        <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-4 shadow-lg group cursor-pointer" onClick={() => setChatOpen(true)}>
            {/* Decorative background circle */}
            <div className="absolute -right-4 -top-4 w-20 h-20 bg-emerald-500/10 rounded-full blur-xl group-hover:bg-emerald-500/20 transition-all duration-500" />
            

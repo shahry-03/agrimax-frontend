@@ -3,7 +3,6 @@ import {
   HiBookmark,
   HiSpeakerWave,
   HiMicrophone,
-  HiArrowPath,
   HiSparkles,
   HiCheck,
   HiChevronDown,

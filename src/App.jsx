@@ -59,6 +59,7 @@ const MarketplacePage = lazyWithRetry(() => import('./pages/MarketplacePage'));
 const WalletPage = lazyWithRetry(() => import('./pages/WalletPage'));
 const ProfilePage = lazyWithRetry(() => import('./pages/ProfilePage'));
 const NotificationsPage = lazyWithRetry(() => import('./pages/NotificationsPage'));
+const AdminDashboardPage = lazyWithRetry(() => import('./pages/AdminDashboardPage'));
 
 // ══════════════════════════════════════════════════════
 // Bilingual tab titles
@@ -66,13 +67,17 @@ const NotificationsPage = lazyWithRetry(() => import('./pages/NotificationsPage'
 const ROUTE_TITLES = {
   '/': { en: 'Home', ur: 'ہوم' },
   '/login': { en: 'Sign In', ur: 'لاگ ان' },
+  '/verify-email': { en: 'Verify Email', ur: 'ای میل تصدیق' },
+  '/reset-password': { en: 'Reset Password', ur: 'پاس ورڈ ری سیٹ' },
   '/prices': { en: 'Mandi Prices', ur: 'منڈی کے ریٹس' },
   '/marketplace': { en: 'Marketplace', ur: 'مارکیٹ' },
   '/my-posts': { en: 'My Posts', ur: 'میری پوسٹس' },
+  '/my-bids': { en: 'My Bids', ur: 'میری بولیاں' },
   '/wallet': { en: 'Wallet', ur: 'والیٹ' },
   '/profile': { en: 'Profile', ur: 'پروفائل' },
   '/settings': { en: 'Settings', ur: 'سیٹنگز' },
   '/notifications': { en: 'Notifications', ur: 'اطلاعات' },
+  '/admin': { en: 'Admin Dashboard', ur: 'ایڈمن ڈیش بورڈ' },
 };
 
 // ══════════════════════════════════════════════════════
@@ -185,7 +190,12 @@ function RouteEffects() {
     } catch {}
 
     // 2. Bilingual document title
-    const routeInfo = ROUTE_TITLES[location.pathname];
+    const routeKey = location.pathname.startsWith('/prices/')
+      ? '/prices'
+      : location.pathname.startsWith('/marketplace/')
+      ? '/marketplace'
+      : location.pathname;
+    const routeInfo = ROUTE_TITLES[routeKey];
     const pageName = routeInfo ? (isUrdu ? routeInfo.ur : routeInfo.en) : null;
     document.title = pageName
       ? `${pageName} · AgriMax`
@@ -205,19 +215,27 @@ function AppRoutes() {
     <>
       <RouteEffects />
       <Routes>
-        {/* Public login — redirect to home if already authenticated */}
+        {/* Public login & email/password flows */}
         <Route
           path="/login"
           element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />}
         />
+        <Route path="/verify-email" element={<LoginPage />} />
+        <Route path="/reset-password" element={<LoginPage />} />
 
         {/* Main shell */}
         <Route element={<MainLayout />}>
           <Route path="/" element={<HomePage />} />
 
           <Route path="/prices" element={<LazyRoute><PricesPage /></LazyRoute>} />
+          <Route path="/prices/:crop" element={<LazyRoute><PricesPage /></LazyRoute>} />
           <Route path="/marketplace" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
+          <Route path="/marketplace/sell" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
+          <Route path="/marketplace/posts/:postId" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
+          <Route path="/marketplace/deals" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
+          <Route path="/marketplace/deals/:dealId" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
           <Route path="/my-posts" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
+          <Route path="/my-bids" element={<LazyRoute><MarketplacePage /></LazyRoute>} />
           <Route path="/profile" element={<LazyRoute><ProfilePage /></LazyRoute>} />
           <Route path="/settings" element={<LazyRoute><ProfilePage /></LazyRoute>} />
           <Route path="/notifications" element={<LazyRoute><NotificationsPage /></LazyRoute>} />
@@ -225,6 +243,11 @@ function AppRoutes() {
           {/* Requires auth */}
           <Route element={<ProtectedRoute />}>
             <Route path="/wallet" element={<LazyRoute><WalletPage /></LazyRoute>} />
+          </Route>
+
+          {/* Admin-only route */}
+          <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
+            <Route path="/admin" element={<LazyRoute><AdminDashboardPage /></LazyRoute>} />
           </Route>
 
           {/* 404 inside shell — user can escape */}

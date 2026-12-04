@@ -13,8 +13,7 @@ export default function CentralVoiceBar() {
   const handleMicClick = async () => {
     if (isProcessing) return;
     if (isRecording) {
-      const hint = language === 'ur' ? 'ur' : language === 'en' ? 'en' : undefined;
-      await stopAndProcessAudio(hint);
+      await stopAndProcessAudio();
     } else {
       await startRecording();
     }

@@ -8,19 +8,25 @@ const WS_BASE_URL = BASE_URL.replace(/^http/, 'ws');
 const WS_STREAM_URL = `${WS_BASE_URL}/ws/voice/stream`;
 
 export class VoiceWebSocketClient {
-  constructor({ onStateChange, onResponse, onError, onSessionEnd } = {}) {
+  constructor({ onConnected, onStateChange, onResponse, onError, onSessionEnd } = {}) {
     this.url = WS_STREAM_URL;
     this.ws = null;
     this.state = 'DISCONNECTED'; // DISCONNECTED | CONNECTING | CONNECTED | ENDED
+    this.onConnected = onConnected || (() => {});
     this.onStateChange = onStateChange || (() => {});
     this.onResponse = onResponse || (() => {});
     this.onError = onError || (() => {});
     this.onSessionEnd = onSessionEnd || (() => {});
   }
 
+  isConnected() {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
+
   connect() {
     return new Promise((resolve, reject) => {
       try {
+        this.state = 'CONNECTING';
         this.ws = new WebSocket(this.url);
         this.ws.binaryType = 'arraybuffer';
 
@@ -49,6 +55,7 @@ export class VoiceWebSocketClient {
           this.onStateChange('DISCONNECTED');
         };
       } catch (err) {
+        this.state = 'DISCONNECTED';
         reject(err);
       }
     });
@@ -56,6 +63,9 @@ export class VoiceWebSocketClient {
 
   handleMessage(msg) {
     switch (msg.type) {
+      case 'connected':
+        this.onConnected(msg);
+        break;
       case 'state':
         this.onStateChange(msg.state);
         break;
@@ -66,6 +76,7 @@ export class VoiceWebSocketClient {
         this.onError(msg);
         break;
       case 'session_ended':
+        this.state = 'ENDED';
         this.onSessionEnd(msg);
         this.disconnect();
         break;
@@ -74,45 +85,51 @@ export class VoiceWebSocketClient {
     }
   }
 
-  startSession({ sessionId, languageHint = 'ur', token = null } = {}) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(
-      JSON.stringify({
-        type: 'start',
-        sessionId,
-        languageHint,
-        token: token || localStorage.getItem('agrimax_token') || null,
-      })
-    );
+  startSession({ sessionId, languageHint = null, token = null, continuous = false } = {}) {
+    if (!this.isConnected()) return;
+    const payload = {
+      type: continuous ? 'start_continuous' : 'start',
+      sessionId,
+      token: token || localStorage.getItem('agrimax_token') || null,
+    };
+    if (languageHint && typeof languageHint === 'string' && languageHint.trim()) {
+      payload.languageHint = languageHint.trim();
+    }
+    this.ws.send(JSON.stringify(payload));
   }
 
   sendAudioChunk(arrayBufferOrUint8Array) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.isConnected()) return;
     this.ws.send(arrayBufferOrUint8Array);
   }
 
-  finishUtterance(mimeType = 'audio/webm') {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+  finishUtterance(mimeType = 'audio/webm', continuous = false) {
+    if (!this.isConnected()) return;
     this.ws.send(
       JSON.stringify({
-        type: 'audio_end',
+        type: continuous ? 'utterance_end' : 'audio_end',
         mimeType,
       })
     );
   }
 
   notifyPlaybackDone() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.isConnected()) return;
     this.ws.send(JSON.stringify({ type: 'playback_done' }));
   }
 
   interrupt() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.isConnected()) return;
     this.ws.send(JSON.stringify({ type: 'interrupt' }));
   }
 
+  cancelDialog() {
+    if (!this.isConnected()) return;
+    this.ws.send(JSON.stringify({ type: 'cancel' }));
+  }
+
   stopListening() {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (!this.isConnected()) return;
     this.ws.send(JSON.stringify({ type: 'stop' }));
   }
 

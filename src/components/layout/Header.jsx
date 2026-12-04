@@ -10,21 +10,52 @@ import {
   HiCog6Tooth,
   HiCheck,
   HiOutlineShieldCheck,
+  HiOutlineBell,
 } from 'react-icons/hi2';
 import useAppStore from '../../store/useAppStore';
 import useSpeech from '../../hooks/useSpeech';
+import { authApi, notificationsApi } from '../../services/api';
+
+const ROLE_META = {
+  FARMER: { emoji: '🌾', en: 'Farmer', ur: 'کسان' },
+  BUYER: { emoji: '💼', en: 'Buyer', ur: 'خریدار' },
+  ADMIN: { emoji: '🛡️', en: 'Admin', ur: 'ایڈمن' },
+  DELIVERY: { emoji: '🚚', en: 'Delivery', ur: 'ڈلیوری' },
+};
 
 export default function Header() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isAuthenticated, language, setLanguage, logout } = useAppStore();
+  const { user, isAuthenticated, refreshToken, language, setLanguage, logout } = useAppStore();
   const { speak } = useSpeech();
 
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const langRef = useRef(null);
   const userRef = useRef(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setUnreadCount(0);
+      return;
+    }
+    let mounted = true;
+    const fetchCount = () => {
+      notificationsApi.getUnreadCount()
+        .then((res) => {
+          if (mounted) setUnreadCount(Number(res.data?.data?.count || 0));
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const interval = setInterval(fetchCount, 30000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, [isAuthenticated, location.pathname]);
 
   useEffect(() => {
     function handleClickOutside(event) {
@@ -65,9 +96,18 @@ export default function Header() {
     }
   };
 
-  const displayName = user?.name || (language === 'ur' ? 'کسان بھائی' : 'Farmer');
-  const userPhone = user?.phone || '03001234567';
-  const isVerified = Boolean(user?.isVerified || user?.verified);
+  const roleKey = (user?.role || 'FARMER').toUpperCase();
+  const roleInfo = ROLE_META[roleKey] || ROLE_META.FARMER;
+  const displayName = user?.name || (language === 'ur' ? roleInfo.ur : roleInfo.en);
+  const userContact = user?.email || user?.phone || user?.phoneNumber || '';
+  const isVerified = Boolean(user?.emailVerified || user?.isVerified || user?.verified);
+
+  const handleSignOut = () => {
+    setUserMenuOpen(false);
+    authApi.logout(refreshToken).catch(() => {});
+    logout();
+    navigate('/');
+  };
 
   return (
     <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200/80 shadow-sm transition-all duration-300">
@@ -197,6 +237,23 @@ export default function Header() {
             )}
           </div>
 
+          {/* Notifications Bell */}
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => navigate('/notifications')}
+              className="relative h-10 w-10 rounded-full bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 hover:border-slate-300 shadow-sm flex items-center justify-center transition-all cursor-pointer"
+              aria-label="Notifications"
+            >
+              <HiOutlineBell className="text-lg" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center border-2 border-white">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* User Account / Sign In */}
           {isAuthenticated ? (
             <div className="relative" ref={userRef}>
@@ -211,14 +268,14 @@ export default function Header() {
                     ? 'bg-emerald-50 border border-emerald-200 shadow-inner'
                     : 'bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 shadow-sm'
                 }`}
-                aria-label="Farmer account menu"
+                aria-label="Account menu"
                 aria-expanded={userMenuOpen}
                 aria-haspopup="menu"
               >
                 {/* Avatar with Status Ring */}
                 <div className="relative">
                   <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-gradient-to-br from-emerald-100 to-emerald-200 border border-emerald-300 flex items-center justify-center text-sm shadow-sm shrink-0 overflow-hidden">
-                    👨‍🌾
+                    {user?.avatar || roleInfo.emoji}
                   </div>
                   <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-green-500 border-2 border-white rounded-full"></span>
                 </div>
@@ -242,21 +299,28 @@ export default function Header() {
                   {/* Profile Header Block */}
                   <div className="bg-slate-50/80 p-4 sm:p-5 border-b border-slate-100 flex items-center gap-3.5">
                     <div className="w-12 h-12 rounded-2xl bg-white border border-emerald-100 flex items-center justify-center text-2xl shrink-0 shadow-sm">
-                      👨‍🌾
+                      {user?.avatar || roleInfo.emoji}
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-extrabold text-slate-900 leading-tight truncate">
                         {displayName}
                       </p>
-                      <p className="text-xs text-slate-500 mt-1 truncate font-medium" dir="ltr">
-                        {userPhone}
-                      </p>
-                      {isVerified && (
-                        <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100/50 text-emerald-700 text-[10px] font-bold border border-emerald-200/50">
-                          <HiOutlineShieldCheck className="text-xs" />
-                          <span>{language === 'ur' ? 'تصدیق شدہ' : 'Verified'}</span>
-                        </div>
+                      {userContact && (
+                        <p className="text-xs text-slate-500 mt-1 truncate font-medium" dir="ltr">
+                          {userContact}
+                        </p>
                       )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 text-[10px] font-bold uppercase">
+                          {language === 'ur' ? roleInfo.ur : roleInfo.en}
+                        </span>
+                        {isVerified && (
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100/50 text-emerald-700 text-[10px] font-bold border border-emerald-200/50">
+                            <HiOutlineShieldCheck className="text-xs" />
+                            <span>{language === 'ur' ? 'تصدیق شدہ' : 'Verified'}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -305,7 +369,7 @@ export default function Header() {
                   {/* Sign Out */}
                   <div className="p-2 border-t border-slate-100 bg-slate-50/50">
                     <button
-                      onClick={() => { setUserMenuOpen(false); logout(); navigate('/'); }}
+                      onClick={handleSignOut}
                       className="w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-red-600 hover:bg-red-50 font-bold text-sm transition-all cursor-pointer group"
                     >
                       <HiArrowRightOnRectangle className="text-lg shrink-0 group-hover:-translate-x-1 transition-transform" />

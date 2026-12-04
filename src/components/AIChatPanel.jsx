@@ -57,10 +57,12 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
     isProcessing,
     awaitingOtp,
     pendingPhone,
+    awaitingConfirmation,
+    continuousMode,
   } = useChatStore();
 
-  const { startRecording, stopAndProcessAudio, processCommand } = useVoice();
-  const { speak, isSpeaking, cancel: cancelSpeech } = useSpeech();
+  const { startRecording, stopAndProcessAudio, processCommand, cancelDialog, interruptVoice } = useVoice();
+  const { speakWithTts, isSpeaking, cancel: cancelSpeech } = useSpeech();
 
   const [inputText, setInputText] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -103,8 +105,7 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
   const handleToggleVoice = async () => {
     if (isProcessing) return;
     if (isRecording) {
-      const hint = language === 'ur' ? 'ur' : language === 'en' ? 'en' : undefined;
-      await stopAndProcessAudio(hint);
+      await stopAndProcessAudio();
     } else {
       await startRecording();
     }
@@ -112,12 +113,18 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
 
   const handleReplay = (msg) => {
     if (!soundEnabled) return;
-    const textToSpeak = language === 'ur' ? msg.messageUr || msg.messageEn : msg.messageEn || msg.messageUr;
-    if (textToSpeak) speak(textToSpeak, language);
+    const msgLang = (msg.detectedLanguage || language || 'en').toLowerCase();
+    const textToSpeak =
+      msg.spokenText ||
+      (msgLang === 'ur' ? msg.messageUr || msg.messageEn : msg.messageEn || msg.messageUr);
+    if (textToSpeak) speakWithTts(textToSpeak, msgLang);
   };
 
   const toggleSound = () => {
-    if (isSpeaking) cancelSpeech();
+    if (isSpeaking) {
+      if (continuousMode) interruptVoice();
+      else cancelSpeech();
+    }
     setSoundEnabled(!soundEnabled);
   };
 
@@ -148,43 +155,53 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
 
   return (
     <div
-      className={`bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-xl shadow-slate-200/50 flex flex-col min-w-0 overflow-hidden transition-all duration-300 ${
-        isDrawer ? 'h-full w-full max-w-full' : 'rounded-[1.5rem] h-[600px] sm:h-[680px] w-full max-w-full'
+      className={`bg-white flex flex-col min-w-0 overflow-hidden transition-all duration-300 ${
+        isDrawer
+          ? 'h-full w-full max-w-full'
+          : 'bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-xl shadow-slate-200/50 rounded-[1.5rem] h-[600px] sm:h-[680px] w-full max-w-full'
       }`}
     >
-      {/* ── Premium Header ── */}
-      <div className="shrink-0 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-slate-100 bg-white/80 flex items-center justify-between gap-3 min-w-0 relative z-10">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* ── Header ── */}
+      <div
+        className={`shrink-0 border-b border-slate-100 bg-white flex items-center justify-between gap-2 min-w-0 relative z-10 ${
+          isDrawer ? 'px-3 py-2.5' : 'px-4 py-3.5 sm:px-6 sm:py-4'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="relative">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-green-50 to-emerald-100 border border-emerald-200/60 text-[#166534] flex items-center justify-center shrink-0 shadow-sm">
-              <HiSparkles className="w-5 h-5" />
+            <div
+              className={`rounded-xl bg-gradient-to-br from-green-50 to-emerald-100 border border-emerald-200/60 text-[#166534] flex items-center justify-center shrink-0 shadow-sm ${
+                isDrawer ? 'w-8 h-8' : 'w-10 h-10 rounded-2xl'
+              }`}
+            >
+              <HiSparkles className={isDrawer ? 'w-4 h-4' : 'w-5 h-5'} />
             </div>
-            <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-green-500 border-2 border-white animate-pulse" title="Online" />
+            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-green-500 border-2 border-white" title="Online" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-800 truncate leading-tight flex items-center gap-2">
+            <h2 className="text-xs sm:text-sm font-extrabold text-slate-800 truncate leading-tight">
               AgriMax AI
             </h2>
-            <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate mt-0.5">
-              {language === 'ur' ? `سیاق و سباق: ${currentPage.ur}` : `Context: ${currentPage.en}`}
+            <p className="text-[10px] text-slate-500 font-medium truncate">
+              {language === 'ur' ? currentPage.ur : currentPage.en}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button onClick={toggleLanguage} className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-600 hover:bg-slate-50 hover:text-[#166534] transition-all flex items-center gap-1.5 cursor-pointer shadow-sm">
-            <HiLanguage className="text-sm text-[#166534]" />
+        <div className="flex items-center gap-1 shrink-0">
+          <button onClick={toggleLanguage} className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-600 hover:bg-slate-50 hover:text-[#166534] transition-all flex items-center gap-1 cursor-pointer">
+            <HiLanguage className="text-xs text-[#166534]" />
             <span>{language === 'ur' ? 'EN' : 'اردو'}</span>
           </button>
-          <button onClick={toggleSound} className={`p-2 rounded-xl border transition-all cursor-pointer shadow-sm ${soundEnabled ? 'border-slate-200 bg-white text-slate-500 hover:text-[#166534]' : 'border-amber-200 bg-amber-50 text-amber-600'}`} title={soundEnabled ? 'Mute' : 'Unmute'}>
-            {soundEnabled ? <HiSpeakerWave className="text-sm" /> : <HiSpeakerXMark className="text-sm" />}
+          <button onClick={toggleSound} className={`p-1.5 rounded-lg border transition-all cursor-pointer ${soundEnabled ? 'border-slate-200 bg-white text-slate-500 hover:text-[#166534]' : 'border-amber-200 bg-amber-50 text-amber-600'}`} title={soundEnabled ? 'Mute' : 'Unmute'}>
+            {soundEnabled ? <HiSpeakerWave className="text-xs" /> : <HiSpeakerXMark className="text-xs" />}
           </button>
-          <button onClick={clearChat} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-red-500 hover:bg-red-50 hover:border-red-100 text-sm transition-all cursor-pointer shadow-sm" title="Clear Chat">
-            <HiArrowPath className="text-sm" />
+          <button onClick={clearChat} className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-500 hover:bg-red-50 transition-all cursor-pointer" title="Clear Chat">
+            <HiArrowPath className="text-xs" />
           </button>
           {isDrawer && onClose && (
-            <button onClick={onClose} className="p-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-red-500 hover:bg-red-50 text-sm transition-all cursor-pointer shadow-sm">
-              <HiXMark className="text-sm" />
+            <button onClick={onClose} className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-red-500 hover:bg-red-50 transition-all cursor-pointer" aria-label="Close chat">
+              <HiXMark className="text-xs" />
             </button>
           )}
         </div>
@@ -205,11 +222,34 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
         </div>
       )}
 
+      {/* ── Voice PIN / Financial Confirmation Notice ── */}
+      {awaitingConfirmation && (
+        <div className="shrink-0 px-4 py-2.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900 z-10">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-base shrink-0">🛡️</span>
+            <span className="font-semibold truncate">
+              {language === 'ur'
+                ? 'تصدیق کے لیے 4 ہندسوں کا وائس پن بولیں'
+                : 'Speak your 4-digit Voice PIN or say "yes confirm"'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={cancelDialog}
+            className="px-3 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold rounded-lg text-[10px] shrink-0 transition-colors cursor-pointer"
+          >
+            {language === 'ur' ? 'منسوخ' : 'Cancel'}
+          </button>
+        </div>
+      )}
+
       {/* ── Message Stream ── */}
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5 scroll-smooth min-w-0 bg-slate-50/50 relative"
+        className={`flex-1 min-h-0 overflow-y-auto scroll-smooth min-w-0 bg-slate-50/50 relative ${
+          isDrawer ? 'p-3 space-y-3' : 'p-4 sm:p-6 space-y-5'
+        }`}
       >
         {messages.map((msg, idx) => {
           const isUser = msg.sender === 'user';
@@ -249,8 +289,12 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
             );
           }
 
-          const primaryText = language === 'ur' ? msg.messageUr || msg.messageEn : msg.messageEn || msg.messageUr;
-          const secondaryText = language === 'ur' ? msg.messageEn : msg.messageUr;
+          const msgLang = (msg.detectedLanguage || language || 'en').toLowerCase();
+          const isRtlMsg = msgLang === 'ur' || msgLang === 'sd' || msgLang === 'ps';
+          const primaryText =
+            msg.spokenText ||
+            (msgLang === 'ur' ? msg.messageUr || msg.messageEn : msg.messageEn || msg.messageUr);
+          const secondaryText = isRtlMsg ? msg.messageEn : msg.messageUr;
           const badgeInfo = intent && INTENT_LABELS[intent];
 
           return (
@@ -268,12 +312,12 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
                     </div>
                   )}
 
-                  <div className={`text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-slate-700 font-medium ${language === 'ur' ? 'urdu-text text-right text-[15px] leading-loose' : 'text-left'}`} dir={language === 'ur' ? 'rtl' : 'ltr'}>
+                  <div className={`text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-slate-700 font-medium ${isRtlMsg ? 'urdu-text text-right text-[15px] leading-loose' : 'text-left'}`} dir={isRtlMsg ? 'rtl' : 'ltr'}>
                     {primaryText}
                   </div>
 
                   {secondaryText && secondaryText !== primaryText && (
-                    <p className="mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 leading-relaxed italic" dir={language === 'ur' ? 'ltr' : 'rtl'}>
+                    <p className="mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 leading-relaxed italic" dir={isRtlMsg ? 'ltr' : 'rtl'}>
                       {secondaryText}
                     </p>
                   )}
@@ -308,8 +352,8 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* ── Quick Suggestions (Sticky above composer) ── */}
-      {messages.length <= 4 && !isProcessing && (
+      {/* ── Quick Suggestions (Sticky above composer — full panel only) ── */}
+      {!isDrawer && messages.length <= 4 && !isProcessing && (
         <div className="shrink-0 px-4 py-2 bg-white border-t border-slate-100 flex items-center gap-2 overflow-x-auto no-scrollbar">
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider shrink-0 flex items-center gap-1">
             <HiOutlineChatBubbleLeftRight /> {language === 'ur' ? 'تجویز:' : 'Try:'}
@@ -330,8 +374,8 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
         </div>
       )}
 
-      {/* ── Premium Composer ── */}
-      <div className="shrink-0 p-3 sm:p-4 bg-white border-t border-slate-100 min-w-0">
+      {/* ── Composer ── */}
+      <div className={`shrink-0 bg-white border-t border-slate-100 min-w-0 ${isDrawer ? 'p-2.5' : 'p-3 sm:p-4'}`}>
         <div className="flex items-end gap-2.5 min-w-0">
           <VoiceButton
             size="sm"

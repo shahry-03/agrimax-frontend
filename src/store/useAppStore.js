@@ -146,10 +146,52 @@ const createInitialChat = () => {
   ];
 };
 
+const VALID_ROLES = new Set(['FARMER', 'BUYER', 'ADMIN', 'DELIVERY']);
+
+const extractRoleFromToken = (jwtToken) => {
+  if (!jwtToken || typeof window === 'undefined' || typeof jwtToken !== 'string') return null;
+  try {
+    const base64Url = jwtToken.split('.')[1];
+    if (!base64Url) return null;
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const jsonPayload = decodeURIComponent(
+      window.atob(base64)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    const payload = JSON.parse(jsonPayload);
+    const tokenRole = typeof payload?.role === 'string' ? payload.role.toUpperCase() : null;
+    return tokenRole && VALID_ROLES.has(tokenRole) ? tokenRole : null;
+  } catch {
+    return null;
+  }
+};
+
+const normalizeUser = (user, token = null) => {
+  if (!user || typeof user !== 'object' || Array.isArray(user)) return null;
+  const rawRole = typeof user.role === 'string' ? user.role.toUpperCase() : null;
+  if (rawRole && VALID_ROLES.has(rawRole)) {
+    return rawRole === user.role ? user : { ...user, role: rawRole };
+  }
+  const recoveredRole =
+    extractRoleFromToken(token) ||
+    (user.email ? 'BUYER' : token ? 'FARMER' : null);
+  if (!recoveredRole) return user;
+  return { ...user, role: recoveredRole };
+};
+
 const parseUserSafely = () => {
   const parsed = safeStorage.getJSON(STORAGE_KEYS.USER);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  return parsed;
+  const token = safeStorage.get(STORAGE_KEYS.TOKEN);
+  const normalized = normalizeUser(parsed, token);
+  if (normalized && normalized.role !== parsed.role) {
+    try {
+      safeStorage.set(STORAGE_KEYS.USER, JSON.stringify(normalized));
+    } catch {}
+  }
+  return normalized;
 };
 
 // ══════════════════════════════════════════════════════
@@ -214,16 +256,17 @@ export const useAppStore = create(
           return;
         }
 
+        const normalizedUser = normalizeUser(user, token);
         safeStorage.set(STORAGE_KEYS.TOKEN, token);
         if (refreshToken) safeStorage.set(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
-        if (user) {
+        if (normalizedUser) {
           try {
-            safeStorage.set(STORAGE_KEYS.USER, JSON.stringify(user));
+            safeStorage.set(STORAGE_KEYS.USER, JSON.stringify(normalizedUser));
           } catch {}
         }
 
         set({
-          user: user || null,
+          user: normalizedUser || null,
           token,
           refreshToken: refreshToken || null,
           isAuthenticated: true,
@@ -281,10 +324,16 @@ export const useAppStore = create(
           .slice(0, 2);
         return initials || (user?.role === 'BUYER' ? '💼' : '👨‍🌾');
       },
-      hasRole: (role) => get().user?.role === role,
-      isAdmin: () => get().user?.role === 'ADMIN',
+      hasRole: (role) => {
+        const currentRole = get().user?.role;
+        return typeof currentRole === 'string' && currentRole.toUpperCase() === role;
+      },
+      isAdmin: () => get().user?.role?.toUpperCase?.() === 'ADMIN',
       isFarmer: () => {
-        const role = get().user?.role;
+        const raw = get().user?.role;
+        const role = typeof raw === 'string' && raw.toUpperCase() !== 'ANONYMOUS'
+          ? raw.toUpperCase()
+          : null;
         return role === 'FARMER' || (!role && !get().user?.email);
       },
       isBuyer: () => get().user?.role === 'BUYER',

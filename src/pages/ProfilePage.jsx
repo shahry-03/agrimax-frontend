@@ -18,18 +18,38 @@ import {
   HiOutlineArrowRightOnRectangle,
   HiOutlineMicrophone,
   HiOutlineQuestionMarkCircle,
-  HiOutlineTrash,
   HiOutlineExclamationTriangle,
   HiOutlinePencilSquare,
   HiOutlineXMark,
   HiOutlineSparkles,
   HiOutlineDocumentText,
   HiOutlineKey,
-  HiOutlineDevicePhoneMobile,
   HiOutlineComputerDesktop,
+  HiOutlineTrash,
+  HiOutlineEnvelope,
+  HiOutlineLockClosed,
+  HiOutlineCpuChip,
+  HiOutlinePlusCircle,
 } from 'react-icons/hi2';
 import useAppStore from '../store/useAppStore';
-import { userApi } from '../services/api';
+import { authApi, userApi, ragApi } from '../services/api';
+
+const ROLE_META = {
+  FARMER: { emoji: '🌾', en: 'Farmer', ur: 'کسان' },
+  BUYER: { emoji: '💼', en: 'Buyer', ur: 'خریدار' },
+  ADMIN: { emoji: '🛡️', en: 'Admin', ur: 'ایڈمن' },
+  DELIVERY: { emoji: '🚚', en: 'Delivery', ur: 'ڈلیوری' },
+};
+
+function parseUserAgent(ua) {
+  if (!ua) return 'Unknown device';
+  if (ua.includes('Chrome') && !ua.includes('Edg')) return 'Chrome Browser';
+  if (ua.includes('Firefox')) return 'Firefox Browser';
+  if (ua.includes('Safari') && !ua.includes('Chrome')) return 'Safari Browser';
+  if (ua.includes('Edg')) return 'Edge Browser';
+  if (ua.includes('curl')) return 'CLI / API Client';
+  return ua.slice(0, 32);
+}
 
 // ── Voice command examples (human-friendly, no tech codes) ──
 const VOICE_COMMANDS = [
@@ -236,6 +256,7 @@ export function ProfilePage() {
   const {
     user,
     isAuthenticated,
+    refreshToken,
     logout,
     sessionId,
     resetSessionId,
@@ -246,6 +267,7 @@ export function ProfilePage() {
     useShallow((s) => ({
       user: s.user,
       isAuthenticated: s.isAuthenticated,
+      refreshToken: s.refreshToken,
       logout: s.logout,
       sessionId: s.sessionId,
       resetSessionId: s.resetSessionId,
@@ -256,11 +278,72 @@ export function ProfilePage() {
   );
 
   const isUrdu = language === 'ur';
+  const userRole = (user?.role || 'FARMER').toUpperCase();
+  const canUse2Fa = isAuthenticated && (userRole === 'BUYER' || userRole === 'ADMIN');
 
   // Local state
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [sessionCopied, setSessionCopied] = useState(false);
+
+  // 2FA state
+  const [twoFaStatus, setTwoFaStatus] = useState(null);
+  const [twoFaLoading, setTwoFaLoading] = useState(false);
+  const [setupData, setSetupData] = useState(null);
+  const [enableCode, setEnableCode] = useState('');
+  const [backupCodes, setBackupCodes] = useState(null);
+  const [showDisableModal, setShowDisableModal] = useState(false);
+  const [disablePassword, setDisablePassword] = useState('');
+  const [disableCode, setDisableCode] = useState('');
+
+  // Active sessions state
+  const [sessions, setSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  // Persistent AI Memory (RAG) state
+  const [ragStats, setRagStats] = useState(null);
+  const [ragDocs, setRagDocs] = useState([]);
+  const [ragLoading, setRagLoading] = useState(false);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+
+  const fetchRagMemory = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setRagLoading(true);
+    try {
+      const [statsRes, docsRes] = await Promise.allSettled([
+        ragApi.getStats(),
+        ragApi.listDocuments('USER'),
+      ]);
+      if (statsRes.status === 'fulfilled') setRagStats(statsRes.value.data?.data || null);
+      if (docsRes.status === 'fulfilled') setRagDocs(docsRes.value.data?.data || []);
+    } finally {
+      setRagLoading(false);
+    }
+  }, [isAuthenticated]);
+
+  const fetchSecurityData = useCallback(async () => {
+    if (!isAuthenticated) return;
+    setSessionsLoading(true);
+    userApi.listSessions()
+      .then((res) => setSessions(res.data?.data || []))
+      .catch(() => {})
+      .finally(() => setSessionsLoading(false));
+
+    if (canUse2Fa) {
+      setTwoFaLoading(true);
+      userApi.get2faStatus()
+        .then((res) => setTwoFaStatus(res.data?.data || null))
+        .catch(() => {})
+        .finally(() => setTwoFaLoading(false));
+    }
+  }, [isAuthenticated, canUse2Fa]);
+
+  useEffect(() => {
+    fetchSecurityData();
+    fetchRagMemory();
+  }, [fetchSecurityData, fetchRagMemory]);
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
     try {
       return localStorage.getItem('agrimax_notifications') !== 'false';
@@ -278,6 +361,7 @@ export function ProfilePage() {
   }, []);
 
   const handleLogoutConfirm = useCallback(() => {
+    authApi.logout(refreshToken).catch(() => {});
     logout();
     setShowLogoutModal(false);
     toast.success(
@@ -285,7 +369,129 @@ export function ProfilePage() {
       { icon: '👋', id: 'prof-logout' }
     );
     navigate('/');
-  }, [logout, navigate, isUrdu]);
+  }, [logout, navigate, isUrdu, refreshToken]);
+
+  const handleStart2FaSetup = async () => {
+    setTwoFaLoading(true);
+    try {
+      const res = await userApi.setup2fa();
+      setSetupData(res.data?.data || null);
+      setEnableCode('');
+      setBackupCodes(null);
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Could not start 2FA setup');
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleEnable2Fa = async (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(enableCode.trim())) {
+      toast.error(isUrdu ? '6 ہندسوں کا کوڈ درج کریں' : 'Enter a 6-digit code');
+      return;
+    }
+    setTwoFaLoading(true);
+    try {
+      const res = await userApi.enable2fa({ code: enableCode.trim() });
+      const data = res.data?.data;
+      setBackupCodes(data?.backupCodes || []);
+      setTwoFaStatus({ enabled: true, backupCodesRemaining: (data?.backupCodes || []).length });
+      toast.success(isUrdu ? '2FA فعال ہو گیا!' : '2FA enabled! Save your backup codes.');
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Invalid 6-digit code');
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleDisable2Fa = async (e) => {
+    e.preventDefault();
+    if (!disablePassword || !/^\d{6}$/.test(disableCode.trim())) {
+      toast.error(isUrdu ? 'پاس ورڈ اور 6 ہندسوں کا کوڈ درج کریں' : 'Enter password and 6-digit code');
+      return;
+    }
+    setTwoFaLoading(true);
+    try {
+      await userApi.disable2fa({ password: disablePassword, code: disableCode.trim() });
+      setShowDisableModal(false);
+      setDisablePassword('');
+      setDisableCode('');
+      toast.success(isUrdu ? '2FA غیر فعال ہو گیا۔ دوبارہ لاگ ان کریں۔' : '2FA disabled. All sessions logged out.');
+      logout();
+      navigate('/login');
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Failed to disable 2FA');
+    } finally {
+      setTwoFaLoading(false);
+    }
+  };
+
+  const handleRevokeSession = async (id) => {
+    try {
+      await userApi.revokeSession(id);
+      setSessions((prev) => prev.filter((s) => s.id !== id));
+      toast.success(isUrdu ? 'سیشن ختم کر دیا گیا' : 'Session revoked');
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Failed to revoke session');
+    }
+  };
+
+  const handleRevokeAllOther = async () => {
+    if (!window.confirm(isUrdu ? 'موجودہ کے علاوہ تمام سیشنز ختم کریں؟' : 'Revoke all other active sessions?')) return;
+    try {
+      await userApi.revokeAllExceptCurrent();
+      setSessions((prev) => prev.filter((s) => s.current));
+      toast.success(isUrdu ? 'دیگر تمام سیشنز ختم کر دیے گئے' : 'All other sessions revoked');
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Failed to revoke sessions');
+    }
+  };
+
+  const handleAddRagNote = async (e) => {
+    e.preventDefault();
+    if (!noteContent.trim()) return;
+    setSavingNote(true);
+    try {
+      await ragApi.ingestDocument({
+        title: noteTitle.trim() || (isUrdu ? 'ذاتی زرعی نوٹ' : 'Personal Context Note'),
+        content: noteContent.trim(),
+        scope: 'USER',
+        sourceType: 'USER_FACT',
+        language,
+      });
+      setNoteTitle('');
+      setNoteContent('');
+      toast.success(isUrdu ? 'AI یادداشت میں محفوظ ہو گیا!' : 'Saved to persistent AI memory!');
+      fetchRagMemory();
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Could not save context note');
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleDeleteRagDoc = async (docId) => {
+    try {
+      await ragApi.deleteDocument(docId);
+      setRagDocs((prev) => prev.filter((d) => d.id !== docId));
+      toast.success(isUrdu ? 'یادداشت حذف ہو گئی' : 'Memory removed');
+      fetchRagMemory();
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Could not delete memory');
+    }
+  };
+
+  const handleClearRagMemory = async () => {
+    if (!window.confirm(isUrdu ? 'کیا آپ AI کی تمام گفتگو اور یادداشت صاف کرنا چاہتے ہیں؟' : 'Clear all your AI conversation memory?')) return;
+    try {
+      await ragApi.clearMemory();
+      toast.success(isUrdu ? 'AI یادداشت صاف ہو گئی' : 'AI memory cleared');
+      fetchRagMemory();
+    } catch (err) {
+      toast.error(err?.friendlyMessage?.[language] || 'Could not clear memory');
+    }
+  };
 
   const handleCopySession = useCallback(async () => {
     try {
@@ -358,11 +564,12 @@ export function ProfilePage() {
   }, [updateUser, isUrdu]);
 
   // ── Display values ──
-  const displayName = user?.name || (isUrdu ? 'کسان بھائی' : 'Farmer');
-  const displayAvatar = user?.avatar || '👨‍🌾';
-  const userPhone = user?.phone || '—';
-  const userRole = user?.role || 'FARMER';
-  const isVerified = Boolean(user?.isVerified || user?.verified);
+  const roleInfo = ROLE_META[userRole] || ROLE_META.FARMER;
+  const displayName = user?.name || (isUrdu ? roleInfo.ur : roleInfo.en);
+  const displayAvatar = user?.avatar || roleInfo.emoji;
+  const userPhone = user?.phone || user?.phoneNumber || '—';
+  const userEmail = user?.email || '—';
+  const isVerified = Boolean(user?.emailVerified || user?.isVerified || user?.verified);
 
   const stats = useMemo(() => ({
     memberSince: user?.createdAt
@@ -403,14 +610,19 @@ export function ProfilePage() {
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-2">
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 text-[11px] font-bold text-white uppercase tracking-wider">
                 <HiOutlineShieldCheck className="text-sm" />
-                {isVerified
-                  ? (isUrdu ? 'تصدیق شدہ کسان' : 'Verified Farmer')
-                  : (isUrdu ? 'کسان' : userRole)}
+                {isUrdu ? roleInfo.ur : roleInfo.en}
+                {isVerified ? (isUrdu ? ' · تصدیق شدہ' : ' · Verified') : ''}
               </span>
               {isAuthenticated && user?.phone && (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 text-[11px] font-bold text-white">
                   <HiOutlinePhone className="text-sm" />
                   <span dir="ltr">{userPhone}</span>
+                </span>
+              )}
+              {isAuthenticated && user?.email && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 text-[11px] font-bold text-white">
+                  <HiOutlineEnvelope className="text-sm" />
+                  <span dir="ltr">{userEmail}</span>
                 </span>
               )}
             </div>
@@ -477,6 +689,13 @@ export function ProfilePage() {
             value={<span dir="ltr">{userPhone}</span>}
             icon={<HiOutlinePhone className="text-sm" />}
           />
+          {user?.email && (
+            <InfoRow
+              label={isUrdu ? 'ای میل' : 'Email'}
+              value={<span dir="ltr">{userEmail}</span>}
+              icon={<HiOutlineEnvelope className="text-sm" />}
+            />
+          )}
           <InfoRow
             label={isUrdu ? 'صارف ID' : 'User ID'}
             value={
@@ -487,15 +706,248 @@ export function ProfilePage() {
             icon={<HiOutlineIdentification className="text-sm" />}
           />
           <InfoRow
-            label={isUrdu ? 'اکاؤنٹ کی قسم' : 'Account Type'}
+            label={isUrdu ? 'اکاؤنٹ کی قسم' : 'Account Role'}
             value={
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase tracking-wide">
                 <HiOutlineShieldCheck className="text-xs" />
-                {isVerified ? (isUrdu ? 'تصدیق شدہ' : 'Verified') : userRole}
+                {userRole}{isVerified ? (isUrdu ? ' · تصدیق شدہ' : ' · Verified') : ''}
               </span>
             }
             icon={<HiOutlineShieldCheck className="text-sm" />}
           />
+          {user?.preferredMode && (
+            <InfoRow
+              label={isUrdu ? 'ترجیحی موڈ' : 'Preferred UX Mode'}
+              value={user.preferredMode}
+              icon={<HiOutlineSparkles className="text-sm" />}
+            />
+          )}
+        </section>
+      )}
+
+      {/* ═══════════════ 2FA SECURITY (BUYER / ADMIN) ═══════════════ */}
+      {canUse2Fa && (
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center">
+                <HiOutlineKey className="text-lg" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">
+                  {isUrdu ? 'دو مرحلہ تصدیق (2FA)' : 'Two-Factor Authentication (2FA)'}
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  {twoFaStatus?.enabled
+                    ? (isUrdu
+                        ? `فعال — باقی بیک اپ کوڈز: ${twoFaStatus.backupCodesRemaining ?? 0}`
+                        : `Enabled · Backup codes remaining: ${twoFaStatus.backupCodesRemaining ?? 0}`)
+                    : (isUrdu
+                        ? 'Google Authenticator کے ساتھ اضافی سیکیورٹی'
+                        : 'Protect your account with an authenticator app')}
+                </p>
+              </div>
+            </div>
+
+            {twoFaStatus?.enabled ? (
+              <button
+                type="button"
+                disabled={twoFaLoading}
+                onClick={() => setShowDisableModal(true)}
+                className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                {isUrdu ? '2FA بند کریں' : 'Disable 2FA'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={twoFaLoading}
+                onClick={handleStart2FaSetup}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm"
+              >
+                {twoFaLoading ? '...' : (isUrdu ? '2FA فعال کریں' : 'Enable 2FA')}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ═══════════════ ACTIVE SESSIONS ═══════════════ */}
+      {isAuthenticated && (
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <HiOutlineComputerDesktop className="text-emerald-600 text-lg" />
+              {isUrdu ? 'فعال لاگ ان سیشنز' : 'Active Login Sessions'}
+            </h2>
+            <div className="flex items-center gap-2">
+              {sessions.filter((s) => !s.current).length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleRevokeAllOther}
+                  className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold cursor-pointer"
+                >
+                  {isUrdu ? 'دیگر تمام سیشن ختم کریں' : 'Revoke All Other'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={fetchSecurityData}
+                disabled={sessionsLoading}
+                className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                title={isUrdu ? 'تازہ کریں' : 'Refresh'}
+              >
+                <HiOutlineArrowPath className={`text-sm ${sessionsLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {sessionsLoading && sessions.length === 0 ? (
+            <p className="text-xs text-slate-400">{isUrdu ? 'لوڈ ہو رہا ہے...' : 'Loading sessions...'}</p>
+          ) : sessions.length === 0 ? (
+            <p className="text-xs text-slate-400">{isUrdu ? 'کوئی فعال سیشن نہیں ملا' : 'No active sessions found'}</p>
+          ) : (
+            <div className="space-y-2">
+              {sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-800 truncate">{parseUserAgent(s.userAgent)}</span>
+                      {s.current && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                          {isUrdu ? 'موجودہ' : 'Current'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5" dir="ltr">
+                      IP: {s.ipAddress || 'unknown'} · Last used:{' '}
+                      {s.lastUsedAt ? new Date(s.lastUsedAt).toLocaleString() : '—'}
+                    </p>
+                  </div>
+                  {!s.current && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeSession(s.id)}
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <HiOutlineTrash className="text-sm" />
+                      <span>{isUrdu ? 'ختم کریں' : 'Revoke'}</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ═══════════════ PERSISTENT AI MEMORY & CONTEXT (RAG) ═══════════════ */}
+      {isAuthenticated && (
+        <section className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <HiOutlineCpuChip className="text-emerald-600 text-lg" />
+                {isUrdu ? 'AI یادداشت اور ذاتی سیاق و سباق (RAG)' : 'Persistent AI Memory & Context (RAG)'}
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isUrdu
+                  ? 'ایگری میکس آپ کے کھیت، فصلوں اور پچھلی گفتگو کو مستقل طور پر یاد رکھتا ہے۔'
+                  : 'AgriMax remembers your farm details, notes, and chat history across sessions.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleClearRagMemory}
+              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold cursor-pointer"
+            >
+              {isUrdu ? 'یادداشت صاف کریں' : 'Clear Chat Memory'}
+            </button>
+          </div>
+
+          {ragStats && (
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-2.5">
+                <p className="text-base font-black text-emerald-700">{ragStats.userChunks ?? 0}</p>
+                <p className="text-[10px] font-bold text-slate-500 uppercase">
+                  {isUrdu ? 'ذاتی نوٹس' : 'Saved Memories'}
+                </p>
+              </div>
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                <p className="text-base font-black text-slate-800">{ragStats.userTurns ?? 0}</p>
+                <p className="text-[10px] font-bold text-slate-500 uppercase">
+                  {isUrdu ? 'گفتگو کے موڑ' : 'Remembered Turns'}
+                </p>
+              </div>
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5">
+                <p className="text-base font-black text-slate-800">{ragStats.globalChunks ?? 0}</p>
+                <p className="text-[10px] font-bold text-slate-500 uppercase">
+                  {isUrdu ? 'پروجیکٹ علم' : 'Global Knowledge'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleAddRagNote} className="space-y-2.5 bg-slate-50/80 border border-slate-200/80 rounded-2xl p-3.5">
+            <input
+              type="text"
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              placeholder={isUrdu ? 'عنوان (مثلاً: میرا کھیت اور شہر)' : 'Title (e.g. My Farm & Crop Plan)'}
+              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
+            />
+            <textarea
+              rows={2}
+              value={noteContent}
+              onChange={(e) => setNoteContent(e.target.value)}
+              placeholder={
+                isUrdu
+                  ? 'AI کے لیے اہم معلومات لکھیں (مثلاً: میری 10 ایکڑ زمین ملتان میں ہے اور میں گندم اگاتا ہوں)'
+                  : 'Add context for AgriMax to remember (e.g. I farm 10 acres of wheat near Multan)'
+              }
+              required
+              className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="submit"
+              disabled={savingNote || !noteContent.trim()}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <HiOutlinePlusCircle className="text-sm" />
+              <span>{savingNote ? '...' : (isUrdu ? 'یادداشت میں محفوظ کریں' : 'Save to AI Memory')}</span>
+            </button>
+          </form>
+
+          {ragLoading && ragDocs.length === 0 ? (
+            <p className="text-xs text-slate-400">{isUrdu ? 'لوڈ ہو رہا ہے...' : 'Loading memory...'}</p>
+          ) : ragDocs.length > 0 ? (
+            <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+              {ragDocs.map((doc) => (
+                <div key={doc.id} className="flex items-start justify-between gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200/70 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-800 truncate">{doc.title}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-bold uppercase shrink-0">
+                        {doc.sourceType}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{doc.content}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteRagDoc(doc.id)}
+                    className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer shrink-0"
+                    aria-label="Delete memory"
+                  >
+                    <HiOutlineTrash className="text-sm" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
       )}
 
@@ -727,6 +1179,169 @@ export function ProfilePage() {
         currentAvatar={user?.avatar}
         isUrdu={isUrdu}
       />
+
+      {/* 2FA Setup + Backup Codes Modal */}
+      {setupData && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4 relative max-h-[90vh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => { setSetupData(null); setBackupCodes(null); }}
+              className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-slate-100 text-slate-400"
+              aria-label="Close"
+            >
+              <HiOutlineXMark className="text-lg" />
+            </button>
+
+            {backupCodes ? (
+              <>
+                <h3 className="text-lg font-bold text-slate-800">
+                  {isUrdu ? 'بیک اپ کوڈز محفوظ کریں!' : 'Save Your Backup Codes!'}
+                </h3>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                  {isUrdu
+                    ? 'یہ کوڈز صرف ایک بار دکھائے جا رہے ہیں۔ انہیں محفوظ جگہ رکھیں۔'
+                    : 'These backup codes are shown only ONCE. Store them in a safe place.'}
+                </div>
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3 font-mono text-xs text-slate-800" dir="ltr">
+                  {backupCodes.map((code) => (
+                    <div key={code} className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-100 text-center font-bold">
+                      {code}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(backupCodes.join('\n'));
+                      toast.success(isUrdu ? 'کوڈز کاپی ہو گئے' : 'Backup codes copied');
+                    }}
+                    className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    {isUrdu ? 'سب کاپی کریں' : 'Copy All'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSetupData(null); setBackupCodes(null); }}
+                    className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    {isUrdu ? 'مکمل' : 'Done'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3 className="text-lg font-bold text-slate-800">
+                  {isUrdu ? '2FA سیٹ اپ کریں' : 'Set Up Two-Factor Auth'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isUrdu
+                    ? 'اپنی Authenticator ایپ سے یہ QR کوڈ اسکین کریں یا نیچے دیا گیا کوڈ درج کریں:'
+                    : 'Scan this QR code with your authenticator app or enter the secret manually:'}
+                </p>
+                {setupData.qrCodeDataUri && (
+                  <div className="flex justify-center bg-white p-3 rounded-2xl border border-slate-200">
+                    <img src={setupData.qrCodeDataUri} alt="2FA QR Code" className="w-44 h-44" />
+                  </div>
+                )}
+                {setupData.secret && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                    <code className="text-xs font-mono text-slate-700 break-all" dir="ltr">
+                      {setupData.secret}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(setupData.secret);
+                        toast.success(isUrdu ? 'کاپی ہو گیا' : 'Secret copied');
+                      }}
+                      className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-emerald-600 cursor-pointer shrink-0"
+                    >
+                      <HiOutlineClipboardDocument className="text-sm" />
+                    </button>
+                  </div>
+                )}
+                <form onSubmit={handleEnable2Fa} className="space-y-3">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={enableCode}
+                    onChange={(e) => setEnableCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    required
+                    className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl py-3 text-center text-2xl font-mono font-bold tracking-[0.4em]"
+                    dir="ltr"
+                  />
+                  <button
+                    type="submit"
+                    disabled={twoFaLoading || enableCode.length < 6}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-bold cursor-pointer"
+                  >
+                    {twoFaLoading ? '...' : (isUrdu ? 'تصدیق کر کے فعال کریں' : 'Verify & Enable 2FA')}
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2FA Disable Modal */}
+      {showDisableModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl space-y-4 relative">
+            <button
+              type="button"
+              onClick={() => setShowDisableModal(false)}
+              className="absolute top-4 right-4 p-1.5 rounded-full hover:bg-slate-100 text-slate-400"
+              aria-label="Close"
+            >
+              <HiOutlineXMark className="text-lg" />
+            </button>
+            <h3 className="text-lg font-bold text-slate-800">
+              {isUrdu ? '2FA بند کریں' : 'Disable Two-Factor Auth'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {isUrdu
+                ? 'تصدیق کے لیے اپنا پاس ورڈ اور 6 ہندسوں کا Authenticator کوڈ درج کریں۔ تمام سیشن لاگ آؤٹ ہو جائیں گے۔'
+                : 'Enter your password and current 6-digit authenticator code. All sessions will be logged out.'}
+            </p>
+            <form onSubmit={handleDisable2Fa} className="space-y-3">
+              <div className="relative">
+                <HiOutlineLockClosed className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="password"
+                  value={disablePassword}
+                  onChange={(e) => setDisablePassword(e.target.value)}
+                  placeholder={isUrdu ? 'پاس ورڈ' : 'Password'}
+                  required
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl ps-9 pe-4 py-2.5 text-sm"
+                />
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={disableCode}
+                onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                required
+                className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl py-2.5 text-center text-xl font-mono font-bold tracking-[0.4em]"
+                dir="ltr"
+              />
+              <button
+                type="submit"
+                disabled={twoFaLoading}
+                className="w-full py-3 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-bold cursor-pointer"
+              >
+                {twoFaLoading ? '...' : (isUrdu ? '2FA بند کریں' : 'Confirm Disable')}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

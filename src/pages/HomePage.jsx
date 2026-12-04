@@ -6,6 +6,7 @@ import useVoice from '../hooks/useVoice';
 
 // Components
 import HeroSection from '../components/dashboard/HeroSection';
+import RoleDashboardSection from '../components/dashboard/RoleDashboardSection';
 import QuickActions from '../components/dashboard/QuickActions';
 import VoiceRobotAssistant from '../components/dashboard/VoiceRobotAssistant';
 import MarketPriceWidget from '../components/dashboard/MarketPriceWidget';
@@ -67,15 +68,14 @@ export function HomePage() {
     if (isProcessing) return;
     try {
       if (isRecording) {
-        const hint = language === 'ur' ? 'ur' : language === 'en' ? 'en' : undefined;
-        await stopAndProcessAudio(hint);
+        await stopAndProcessAudio();
       } else {
         await startRecording();
       }
     } catch (err) {
       console.error('[HomePage] Voice action failed:', err);
     }
-  }, [isProcessing, isRecording, language, stopAndProcessAudio, startRecording]);
+  }, [isProcessing, isRecording, stopAndProcessAudio, startRecording]);
 
   const handleActionQuery = useCallback(
     async (queryText) => {
@@ -150,6 +150,11 @@ export function HomePage() {
         {/* 1. Hero Banner */}
         <div className="motion-safe:animate-fade-up">
           <HeroSection onStartVoiceChat={handleStartVoice} />
+        </div>
+
+        {/* 1.5 Role-Specific Dashboard (Authenticated Users) */}
+        <div className="motion-safe:animate-fade-up [animation-delay:60ms]">
+          <RoleDashboardSection />
         </div>
 
         {/* 2. Quick Actions Grid */}

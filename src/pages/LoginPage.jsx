@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useId } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import {
@@ -11,14 +11,16 @@ import {
   HiOutlineEnvelope,
   HiOutlineLockClosed,
   HiOutlineKey,
-  HiOutlineArrowPath,
   HiOutlineXMark,
+  HiOutlineBolt,
 } from 'react-icons/hi2';
-import { authApi } from '../services/api';
+import { authApi, devApi } from '../services/api';
 import useAppStore from '../store/useAppStore';
 import useChatStore from '../store/useChatStore';
 import useVoice from '../hooks/useVoice';
 import VoiceButton from '../components/VoiceButton';
+
+const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[@$!%*?&]).{8,}$/;
 
 // Handles 03XX, +923XX, 923XX, 00923XX
 const normalizePakistanPhone = (raw) => {
@@ -46,6 +48,7 @@ const getErrorMessage = (err, language) => {
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const phoneInputId = useId();
   const otpInputId = useId();
   const errorId = useId();
@@ -92,16 +95,19 @@ export function LoginPage() {
   const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerPassword, setBuyerPassword] = useState('');
   const [buyerName, setBuyerName] = useState('');
-  const [buyerPhone, setBuyerPhone] = useState('');
 
-  // 2FA modal state for Buyer
+  // 2FA modal state for Buyer/Admin
   const [requires2Fa, setRequires2Fa] = useState(false);
   const [tempToken2Fa, setTempToken2Fa] = useState('');
   const [twoFactorCode, setTwoFactorCode] = useState('');
 
-  // Forgot password modal
+  // Forgot / Reset password modal
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resendingVerif, setResendingVerif] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -111,12 +117,52 @@ export function LoginPage() {
   const timerRef = useRef(null);
   const otpInputRef = useRef(null);
   const phoneInputRef = useRef(null);
-  const lastErrorInputRef = useRef('');
+  const verifiedTokenRef = useRef(null);
+  const [devVerifying, setDevVerifying] = useState(false);
 
   const isUrdu = language === 'ur';
   const activePhone = normalizePakistanPhone(phoneInput);
   const isPhoneValid = isValidPakistanPhone(activePhone);
   const step = awaitingOtp && activePhone.length === 11 ? 'otp' : 'phone';
+
+  // Handle /verify-email?token=... and /reset-password?token=...
+  useEffect(() => {
+    const tokenParam = searchParams.get('token');
+    const verifyParam = searchParams.get('verifyToken') || (location.pathname === '/verify-email' ? tokenParam : null);
+    const resetParam = searchParams.get('resetToken') || (location.pathname === '/reset-password' ? tokenParam : null);
+
+    if (verifyParam && verifiedTokenRef.current !== verifyParam) {
+      verifiedTokenRef.current = verifyParam;
+      setAuthRole('buyer');
+      setBuyerMode('login');
+      setLoading(true);
+      authApi.buyerVerifyEmail(verifyParam)
+        .then(() => {
+          setSuccessMsg(
+            isUrdu
+              ? 'ای میل کی تصدیق ہو گئی! اب آپ لاگ ان کر سکتے ہیں۔'
+              : 'Email verified! You can now log in.'
+          );
+          toast.success(isUrdu ? 'ای میل تصدیق ہو گئی!' : 'Email verified!');
+        })
+        .catch((err) => {
+          setError(
+            getErrorMessage(err, language) ||
+            (isUrdu ? 'ای میل تصدیق لنک غلط یا میعاد ختم ہے۔' : 'Invalid or expired verification token.')
+          );
+        })
+        .finally(() => setLoading(false));
+    }
+
+    if (resetParam) {
+      setAuthRole('buyer');
+      setResetToken(resetParam);
+      setShowResetModal(true);
+    } else if (location.pathname === '/reset-password') {
+      setAuthRole('buyer');
+      setShowResetModal(true);
+    }
+  }, [location.pathname, searchParams, isUrdu, language]);
 
   // Sync pending phone on mount
   useEffect(() => {
@@ -168,7 +214,7 @@ export function LoginPage() {
 
   // Clear errors when inputs change
   useEffect(() => {
-    if (error) setError('');
+    setError('');
   }, [activePhone, otp, buyerEmail, buyerPassword, authRole, buyerMode]);
 
   // Farmer Voice Toggle
@@ -176,14 +222,14 @@ export function LoginPage() {
     if (isProcessing) return;
     try {
       if (isRecording) {
-        await stopAndProcessAudio(isUrdu ? 'ur' : 'en');
+        await stopAndProcessAudio();
       } else {
         await startRecording();
       }
     } catch (err) {
       console.error('[LoginPage] Voice error:', err);
     }
-  }, [isProcessing, isRecording, isUrdu, stopAndProcessAudio, startRecording]);
+  }, [isProcessing, isRecording, stopAndProcessAudio, startRecording]);
 
   // Farmer Send OTP
   const handleSendOtp = useCallback(async (e) => {
@@ -300,6 +346,7 @@ export function LoginPage() {
           phone: data.phoneNumber,
           role: data.role || 'BUYER',
           preferredMode: data.preferredMode || 'TEXT',
+          emailVerified: Boolean(data.emailVerified),
         },
         data.accessToken,
         data.refreshToken
@@ -344,6 +391,8 @@ export function LoginPage() {
           email: data.email,
           phone: data.phoneNumber,
           role: data.role || 'BUYER',
+          preferredMode: data.preferredMode || 'TEXT',
+          emailVerified: Boolean(data.emailVerified),
         },
         data.accessToken,
         data.refreshToken
@@ -367,6 +416,14 @@ export function LoginPage() {
       setError(isUrdu ? 'تمام ضروری خانے پر کریں' : 'Please fill all required fields');
       return;
     }
+    if (!PASSWORD_REGEX.test(buyerPassword)) {
+      setError(
+        isUrdu
+          ? 'پاس ورڈ کم از کم 8 حروف کا ہو اور اس میں حرف، ہندسہ اور خاص علامت (@$!%*?&) شامل ہو۔'
+          : 'Password must be 8+ chars with a letter, digit, and special char (@$!%*?&).'
+      );
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -374,7 +431,6 @@ export function LoginPage() {
         name: buyerName.trim(),
         email: buyerEmail.trim(),
         password: buyerPassword,
-        phoneNumber: buyerPhone ? normalizePakistanPhone(buyerPhone) : undefined,
       });
 
       setSuccessMsg(
@@ -391,6 +447,28 @@ export function LoginPage() {
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Resend Verification Email
+  const handleResendVerification = async () => {
+    const email = buyerEmail.trim();
+    if (!email) {
+      toast.error(isUrdu ? 'پہلے ای میل درج کریں' : 'Please enter your email address');
+      return;
+    }
+    setResendingVerif(true);
+    try {
+      await authApi.buyerResendVerification(email);
+      toast.success(
+        isUrdu
+          ? 'اگر ای میل رجسٹرڈ ہے تو تصدیقی لنک دوبارہ بھیج دیا گیا ہے'
+          : 'Verification link sent if email is registered and unverified'
+      );
+    } catch (err) {
+      toast.error(getErrorMessage(err, language) || (isUrdu ? 'ای میل نہیں بھیجی جا سکی' : 'Could not resend verification email'));
+    } finally {
+      setResendingVerif(false);
     }
   };
 
@@ -415,6 +493,85 @@ export function LoginPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Reset password with token
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!resetToken.trim()) {
+      toast.error(isUrdu ? 'ری سیٹ ٹوکن درج کریں' : 'Reset token is required');
+      return;
+    }
+    if (!PASSWORD_REGEX.test(resetNewPassword)) {
+      toast.error(
+        isUrdu
+          ? 'پاس ورڈ کم از کم 8 حروف، حرف، ہندسہ اور خاص علامت (@$!%*?&) پر مشتمل ہونا چاہیے'
+          : 'Password must be 8+ chars with letter, digit, and special char (@$!%*?&)'
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      await authApi.buyerResetPassword({
+        token: resetToken.trim(),
+        newPassword: resetNewPassword,
+      });
+      setShowResetModal(false);
+      setResetToken('');
+      setResetNewPassword('');
+      setSuccessMsg(
+        isUrdu
+          ? 'پاس ورڈ کامیابی سے تبدیل ہو گیا! اب نئے پاس ورڈ سے لاگ ان کریں۔'
+          : 'Password reset successful! You can now log in with your new password.'
+      );
+      toast.success(isUrdu ? 'پاس ورڈ تبدیل ہو گیا!' : 'Password reset successful!');
+      if (location.pathname === '/reset-password') {
+        navigate('/login', { replace: true });
+      }
+    } catch (err) {
+      toast.error(
+        getErrorMessage(err, language) ||
+        (isUrdu ? 'پاس ورڈ ری سیٹ ناکام رہا' : 'Failed to reset password')
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Dev mode auto-verify & wallet creation
+  const handleDevVerifyEmail = async (targetEmail) => {
+    const emailToVerify = (targetEmail || buyerEmail || '').trim();
+    if (!emailToVerify) {
+      toast.error(isUrdu ? 'پہلے ای میل درج کریں' : 'Please enter an email address');
+      return;
+    }
+    setDevVerifying(true);
+    try {
+      await devApi.verifyEmail(emailToVerify);
+      toast.success(isUrdu ? 'ای میل تصدیق ہو گئی اور والیٹ بن گیا!' : 'Email verified & dev wallet created!');
+      setError('');
+      setSuccessMsg(isUrdu ? 'ای میل تصدیق ہو گئی! اب آپ لاگ ان کر سکتے ہیں۔' : 'Email verified! You can now log in.');
+    } catch (err) {
+      toast.error(err?.response?.data?.message || (isUrdu ? 'تصدیق میں مسئلہ ہوا' : 'Verification failed'));
+    } finally {
+      setDevVerifying(false);
+    }
+  };
+
+  const fillFarmerDemo = () => {
+    setAuthRole('farmer');
+    setPhoneInput('03001111111');
+    setAwaitingOtp(false, '');
+    setOtp('');
+    toast.success(isUrdu ? 'کسان ٹیسٹ نمبر درج ہو گیا' : 'Farmer test phone filled');
+  };
+
+  const fillBuyerDemo = () => {
+    setAuthRole('buyer');
+    setBuyerMode('login');
+    setBuyerEmail('buyer_1793751920@test.com');
+    setBuyerPassword('Test@1234');
+    toast.success(isUrdu ? 'خریدار ٹیسٹ کریڈینشلز درج ہو گئے' : 'Buyer test credentials filled');
   };
 
   const handlePhoneChange = useCallback((e) => {
@@ -496,7 +653,7 @@ export function LoginPage() {
             }`}
           >
             <span>💼</span>
-            <span>{isUrdu ? 'خریدار (ای میل)' : 'Buyer (Email)'}</span>
+            <span>{isUrdu ? 'خریدار / ایڈمن (ای میل)' : 'Buyer / Admin (Email)'}</span>
           </button>
         </div>
       </div>
@@ -505,9 +662,36 @@ export function LoginPage() {
       <div className="w-full max-w-md bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-200/50 space-y-5">
         {/* Success Message Banner */}
         {successMsg && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2.5 text-emerald-800 text-xs font-semibold">
-            <HiOutlineShieldCheck className="text-emerald-600 text-lg shrink-0" />
-            <p>{successMsg}</p>
+          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-col gap-2.5 text-emerald-800 text-xs font-semibold">
+            <div className="flex items-center gap-2.5">
+              <HiOutlineShieldCheck className="text-emerald-600 text-lg shrink-0" />
+              <p className="flex-1">{successMsg}</p>
+            </div>
+            {authRole === 'buyer' && buyerEmail && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={resendingVerif}
+                  className="text-[11px] font-bold text-emerald-700 bg-white border border-emerald-200 px-3 py-1.5 rounded-xl hover:bg-emerald-100 cursor-pointer shadow-sm disabled:opacity-50"
+                >
+                  {resendingVerif
+                    ? (isUrdu ? 'بھیجا جا رہا ہے...' : 'Sending...')
+                    : (isUrdu ? 'تصدیقی ای میل دوبارہ بھیجیں' : 'Resend Verification Email')}
+                </button>
+                {!import.meta.env.PROD && (
+                  <button
+                    type="button"
+                    onClick={() => handleDevVerifyEmail(buyerEmail)}
+                    disabled={devVerifying}
+                    className="text-[11px] font-bold text-emerald-800 bg-white border border-emerald-300 px-3 py-1.5 rounded-xl hover:bg-emerald-100 flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+                  >
+                    <HiOutlineBolt className="text-amber-500" />
+                    {devVerifying ? (isUrdu ? 'تصدیق ہو رہی ہے...' : 'Verifying...') : (isUrdu ? '⚡ Dev: اکاؤنٹ خودکار تصدیق کریں' : '⚡ Dev: Auto-Verify & Activate Wallet')}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -792,7 +976,7 @@ export function LoginPage() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isUrdu ? 'پاس ورڈ (کم از کم 8 حروف)' : 'Password (min 8 chars)'}
+                    {isUrdu ? 'پاس ورڈ (کم از کم 8 حروف، ہندسہ اور علامت)' : 'Password (8+ chars, letter, digit & @$!%*?&)'}
                   </label>
                   <div className="relative">
                     <HiOutlineLockClosed className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg" />
@@ -806,20 +990,6 @@ export function LoginPage() {
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl ps-10 pe-4 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    {isUrdu ? 'موبائل نمبر (اختیاری)' : 'Mobile Number (optional)'}
-                  </label>
-                  <input
-                    type="tel"
-                    value={buyerPhone}
-                    onChange={(e) => setBuyerPhone(e.target.value)}
-                    placeholder="03001234567"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 focus:bg-white focus:ring-4 focus:ring-emerald-500/10 font-mono"
-                    dir="ltr"
-                  />
                 </div>
 
                 <button
@@ -843,10 +1013,60 @@ export function LoginPage() {
           <div
             id={errorId}
             role="alert"
-            className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 motion-safe:animate-fade-up"
+            className="p-3.5 bg-red-50 border border-red-200 rounded-xl flex flex-col gap-2 motion-safe:animate-fade-up"
           >
-            <HiOutlineExclamationTriangle className="text-red-500 text-lg shrink-0 mt-0.5" />
-            <p className="text-red-700 text-xs font-medium leading-relaxed">{error}</p>
+            <div className="flex items-start gap-2.5">
+              <HiOutlineExclamationTriangle className="text-red-500 text-lg shrink-0 mt-0.5" />
+              <p className="text-red-700 text-xs font-medium leading-relaxed flex-1">{error}</p>
+            </div>
+            {authRole === 'buyer' && buyerEmail && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={resendingVerif}
+                  className="text-[11px] font-bold text-red-800 bg-white border border-red-200 px-3 py-1.5 rounded-xl hover:bg-red-50 cursor-pointer shadow-sm disabled:opacity-50"
+                >
+                  {resendingVerif
+                    ? (isUrdu ? 'بھیجا جا رہا ہے...' : 'Sending...')
+                    : (isUrdu ? 'تصدیقی ای میل دوبارہ بھیجیں' : 'Resend Verification Email')}
+                </button>
+                {!import.meta.env.PROD && (
+                  <button
+                    type="button"
+                    onClick={() => handleDevVerifyEmail(buyerEmail)}
+                    disabled={devVerifying}
+                    className="text-[11px] font-bold text-red-800 bg-white border border-red-300 px-3 py-1.5 rounded-xl hover:bg-red-50 flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+                  >
+                    <HiOutlineBolt className="text-amber-500" />
+                    {devVerifying ? 'Verifying...' : (isUrdu ? '⚡ Dev: ای میل فوری تصدیق کریں' : '⚡ Dev: Quick Auto-Verify Email')}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Quick Demo Fill Buttons (Dev / Testing only) */}
+        {!import.meta.env.PROD && (
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+            <span className="font-bold text-slate-400">Quick Test:</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={fillFarmerDemo}
+                className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 rounded-lg font-bold transition-all cursor-pointer"
+              >
+                🌾 Farmer
+              </button>
+              <button
+                type="button"
+                onClick={fillBuyerDemo}
+                className="px-2.5 py-1 bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 rounded-lg font-bold transition-all cursor-pointer"
+              >
+                💼 Buyer
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -863,8 +1083,8 @@ export function LoginPage() {
             </h3>
             <p className="text-center text-xs text-slate-500 leading-relaxed">
               {isUrdu
-                ? 'اپنے Google Authenticator یا بیک اپ کوڈ سے 6 ہندسوں کا کوڈ درج کریں:'
-                : 'Enter the 6-digit code from your authenticator app or backup code:'}
+                ? 'اپنے Google Authenticator سے 6 ہندسوں کا کوڈ یا بیک اپ کوڈ (XXXX-XXXX-XXXX) درج کریں:'
+                : 'Enter the 6-digit code from your authenticator app or a backup code (XXXX-XXXX-XXXX):'}
             </p>
             <form onSubmit={handleVerify2Fa} className="space-y-4">
               <input
@@ -872,15 +1092,15 @@ export function LoginPage() {
                 value={twoFactorCode}
                 onChange={(e) => setTwoFactorCode(e.target.value.trim())}
                 placeholder="123456"
-                maxLength={8}
+                maxLength={20}
                 autoFocus
-                className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl py-3 text-center text-2xl font-mono font-bold tracking-widest text-slate-800 focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl py-3 px-3 text-center text-xl font-mono font-bold tracking-widest text-slate-800 focus:outline-none focus:border-emerald-500"
                 dir="ltr"
               />
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm"
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm cursor-pointer"
               >
                 {loading ? 'Verifying...' : (isUrdu ? 'تصدیق کریں' : 'Verify & Continue')}
               </button>
@@ -920,9 +1140,66 @@ export function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm"
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm cursor-pointer"
               >
                 {loading ? 'Sending...' : (isUrdu ? 'ری سیٹ لنک بھیجیں' : 'Send Reset Link')}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowForgotModal(false); setShowResetModal(true); }}
+                className="w-full py-2 text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+              >
+                {isUrdu ? 'پہلے سے ری سیٹ ٹوکن موجود ہے؟' : 'Already have a reset token?'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Password Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-sm w-full shadow-2xl space-y-4 relative">
+            <button
+              type="button"
+              onClick={() => setShowResetModal(false)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1"
+            >
+              <HiOutlineXMark className="text-xl" />
+            </button>
+            <h3 className="text-base font-bold text-slate-800">
+              {isUrdu ? 'نیا پاس ورڈ مقرر کریں' : 'Set New Password'}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {isUrdu
+                ? 'ری سیٹ ٹوکن اور نیا پاس ورڈ درج کریں (کم از کم 8 حروف، حرف، ہندسہ اور @$!%*?&)۔'
+                : 'Enter your reset token and a new password (8+ chars with letter, digit & @$!%*?&).'}
+            </p>
+            <form onSubmit={handleResetPassword} className="space-y-3">
+              <input
+                type="text"
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                placeholder={isUrdu ? 'ری سیٹ ٹوکن' : 'Reset token'}
+                required
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-mono"
+                dir="ltr"
+              />
+              <input
+                type="password"
+                value={resetNewPassword}
+                onChange={(e) => setResetNewPassword(e.target.value)}
+                placeholder={isUrdu ? 'نیا پاس ورڈ' : 'New password'}
+                minLength={8}
+                required
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm"
+              />
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm cursor-pointer"
+              >
+                {loading ? 'Resetting...' : (isUrdu ? 'پاس ورڈ تبدیل کریں' : 'Reset Password')}
               </button>
             </form>
           </div>

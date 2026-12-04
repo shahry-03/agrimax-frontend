@@ -71,7 +71,7 @@ if (!IS_DEV && VITALS_ENABLED && typeof window !== 'undefined') {
         try {
           sent = navigator.sendBeacon?.('/api/v1/analytics/vitals', body) ?? false;
         } catch {
-          sent = false;
+          /* beacon failed or unsupported */
         }
 
         // Fallback: fetch with keepalive (survives unload in modern browsers)

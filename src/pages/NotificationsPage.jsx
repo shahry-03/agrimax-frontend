@@ -1,17 +1,14 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import {
   HiBell,
   HiBellAlert,
   HiOutlineCheckCircle,
-  HiOutlineTrash,
   HiOutlineArrowPath,
   HiOutlineExclamationTriangle,
   HiOutlineChartBar,
   HiOutlineLightBulb,
-  HiOutlineChevronRight,
   HiOutlineInbox,
   HiOutlineStar,
   HiStar,
@@ -102,7 +99,6 @@ const DATE_GROUP_LABELS = {
 };
 
 export default function NotificationsPage() {
-  const navigate = useNavigate();
   const { language, isAuthenticated } = useAppStore(
     useShallow((s) => ({ language: s.language, isAuthenticated: s.isAuthenticated }))
   );
