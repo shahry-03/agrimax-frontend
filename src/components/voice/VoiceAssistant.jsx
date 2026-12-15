@@ -114,7 +114,7 @@ export default function VoiceAssistant() {
   };
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-[90] flex flex-col items-end gap-2">
+    <div className="fixed bottom-24 lg:bottom-6 right-4 sm:right-6 z-[90] flex flex-col items-end gap-2">
       {/* ── Non-blocking Voice PIN / Confirmation Pill ── */}
       {awaitingConfirmation && (
         <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl px-3.5 py-2 shadow-lg text-xs font-bold flex items-center gap-2">
@@ -136,7 +136,7 @@ export default function VoiceAssistant() {
 
       {/* ── Compact Dismissible Spoken Answer Card ── */}
       {showFloatingAnswer && (
-        <div className="w-[300px] sm:w-[320px] bg-white/95 backdrop-blur-md border border-emerald-200 rounded-2xl p-3 shadow-xl shadow-slate-900/10 animate-fade-up">
+        <div className="w-[300px] sm:w-[320px] max-w-[calc(100vw-2rem)] bg-white/95 backdrop-blur-md border border-emerald-200 rounded-2xl p-3 shadow-xl shadow-slate-900/10 animate-fade-up">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -153,7 +153,7 @@ export default function VoiceAssistant() {
               <button
                 type="button"
                 onClick={handleReplayBubble}
-                className="px-2 py-0.5 rounded-lg bg-slate-50 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                className="px-2 py-0.5 rounded-lg bg-slate-50 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer touch-manipulation"
                 title={isSpeaking ? 'Stop' : 'Listen again'}
               >
                 {isSpeaking ? <HiStop className="text-xs text-red-600" /> : <HiSpeakerWave className="text-xs" />}
@@ -268,7 +268,7 @@ export default function VoiceAssistant() {
               ? (language === 'ur' ? 'ریکارڈنگ روکیں' : 'Stop recording')
               : (language === 'ur' ? 'مائیک سے بات کریں' : 'Talk to AgriMax')
           }
-          className={`relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white shadow-lg transition-all duration-200 cursor-pointer select-none active:scale-95 ${
+          className={`relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white shadow-lg transition-all duration-200 cursor-pointer select-none touch-manipulation active:scale-95 ${
             continuousMode
               ? 'bg-gradient-to-br from-teal-600 to-emerald-700 border border-emerald-400 ring-4 ring-emerald-500/30'
               : isRecording

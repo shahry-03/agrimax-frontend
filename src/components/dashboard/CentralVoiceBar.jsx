@@ -50,10 +50,14 @@ export default function CentralVoiceBar() {
           <div className="flex items-center gap-2.5">
             <HiExclamationTriangle className="text-amber-500 text-lg shrink-0" />
             <span className="font-medium">
-              {language === 'ur' ? 'مائیکروفون کی اجازت درکار ہے۔ براہ کرم براؤزر سیٹنگز میں اجازت دیں۔' : 'Microphone access required. Please allow it in browser settings.'}
+              {typeof error === 'string'
+                ? error
+                : language === 'ur'
+                ? error?.ur || error?.en || 'مائیکروفون کی اجازت درکار ہے۔ براہ کرم براؤزر سیٹنگز میں اجازت دیں۔'
+                : error?.en || error?.ur || 'Microphone access required. Please allow it in browser settings.'}
             </span>
           </div>
-          <button onClick={() => setError(null)} className="p-1.5 hover:bg-amber-100 rounded-xl text-amber-700 transition-colors">
+          <button onClick={() => setError(null)} className="p-1.5 hover:bg-amber-100 rounded-xl text-amber-700 transition-colors cursor-pointer touch-manipulation" aria-label="Dismiss error">
             <HiXMark className="text-lg" />
           </button>
         </div>
@@ -71,7 +75,7 @@ export default function CentralVoiceBar() {
             type="button"
             onClick={handleMicClick}
             disabled={isProcessing}
-            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all duration-300 cursor-pointer shadow-sm ${
+            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 transition-all duration-300 cursor-pointer select-none touch-manipulation shadow-sm ${
               isRecording
                 ? 'bg-red-500 text-white animate-pulse shadow-red-500/30'
                 : isProcessing

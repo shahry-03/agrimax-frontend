@@ -42,18 +42,33 @@ function isTimeoutError(error) {
   );
 }
 
+function isAppleSafariBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  const isSafari =
+    /Safari/i.test(ua) && !/Chrome|Chromium|Android|Edg|CriOS|FxiOS/i.test(ua);
+  return isIOS || isSafari;
+}
+
 /**
  * Determine audio file extension with proper fallbacks
  * Order matters: check specific codecs BEFORE generic containers
  */
 function getAudioExtension(mimeType) {
-  if (!mimeType || typeof mimeType !== 'string') return 'webm';
+  if (!mimeType || typeof mimeType !== 'string') {
+    return isAppleSafariBrowser() ? 'm4a' : 'webm';
+  }
   const m = mimeType.toLowerCase();
   if (m.includes('wav')) return 'wav';
   if (m.includes('ogg')) return 'ogg';
   if (m.includes('mp3') || m.includes('mpeg')) return 'mp3';
-  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
-  return 'webm';
+  if (m.includes('flac')) return 'flac';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac') || m.includes('3gp')) return 'm4a';
+  if (m.includes('webm')) return 'webm';
+  return isAppleSafariBrowser() ? 'm4a' : 'webm';
 }
 
 function sanitizeLanguageHint(hint) {

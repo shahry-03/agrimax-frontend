@@ -25,6 +25,9 @@ function getPersistentAudioElement() {
   if (!speechRuntime.unlockedAudio) {
     const audio = new Audio();
     audio.preload = 'auto';
+    audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
+    audio.setAttribute('webkit-playsinline', '');
     speechRuntime.unlockedAudio = audio;
   }
   return speechRuntime.unlockedAudio;
@@ -38,7 +41,7 @@ function ensureAudioContext() {
     if (!speechRuntime.audioCtx || speechRuntime.audioCtx.state === 'closed') {
       speechRuntime.audioCtx = new AudioCtx();
     }
-    if (speechRuntime.audioCtx.state === 'suspended') {
+    if (speechRuntime.audioCtx.state === 'suspended' || speechRuntime.audioCtx.state === 'interrupted') {
       speechRuntime.audioCtx.resume().catch(() => {});
     }
     return speechRuntime.audioCtx;
@@ -194,8 +197,8 @@ export function useSpeech() {
     if (audio && audio.paused && !audio.dataset?.realPlaying) {
       try {
         audio.dataset.unlocking = '1';
-        audio.volume = 0;
-        audio.muted = true;
+        audio.muted = false;
+        audio.volume = 1.0;
         audio.src = SILENT_WAV_DATA_URI;
         const p = audio.play();
         if (p && typeof p.then === 'function') {
@@ -205,12 +208,12 @@ export function useSpeech() {
                 audio.pause();
                 audio.currentTime = 0;
               } catch {}
-              audio.volume = 1;
+              audio.volume = 1.0;
               audio.muted = false;
               delete audio.dataset.unlocking;
             }
           }).catch(() => {
-            audio.volume = 1;
+            audio.volume = 1.0;
             audio.muted = false;
             delete audio.dataset.unlocking;
           });
@@ -221,6 +224,9 @@ export function useSpeech() {
     const ctx = ensureAudioContext();
     if (ctx) {
       try {
+        if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+          ctx.resume().catch(() => {});
+        }
         const buffer = ctx.createBuffer(1, 1, 22050);
         const source = ctx.createBufferSource();
         source.buffer = buffer;
@@ -240,6 +246,19 @@ export function useSpeech() {
       const { text, lang, voice } = speechRuntime.queue.shift();
 
       await new Promise((resolve) => {
+        let done = false;
+        const safetyMs = Math.min(25000, Math.max(8000, text.length * 140));
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(watchdog);
+          resolve();
+        };
+        const watchdog = setTimeout(() => {
+          console.warn('[useSpeech] SpeechSynthesis utterance watchdog expired');
+          finish();
+        }, safetyMs);
+
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.rate = 0.92;
         utterance.pitch = 1.0;
@@ -247,14 +266,17 @@ export function useSpeech() {
         utterance.lang = lang;
         if (voice) utterance.voice = voice;
 
-        utterance.onend = () => resolve();
+        utterance.onend = finish;
         utterance.onerror = (e) => {
           if (e.error !== 'interrupted' && e.error !== 'canceled') {
             console.warn('SpeechSynthesis chunk error:', e.error);
           }
-          resolve();
+          finish();
         };
 
+        try {
+          window.speechSynthesis.resume();
+        } catch {}
         window.speechSynthesis.speak(utterance);
       });
     }
@@ -350,7 +372,9 @@ export function useSpeech() {
           return;
         }
         Promise.resolve()
-          .then(() => (ctx.state === 'suspended' ? ctx.resume() : undefined))
+          .then(() =>
+            ctx.state === 'suspended' || ctx.state === 'interrupted' ? ctx.resume() : undefined
+          )
           .then(() => ctx.decodeAudioData(bytes.buffer.slice(0)))
           .then((decodedBuffer) => {
             if (speechRuntime.playbackCancelled) {
@@ -410,6 +434,7 @@ export function useSpeech() {
           };
 
           audio.src = objectUrl;
+          audio.load();
           setIsSpeaking(true);
           audio.play().catch((err) => {
             console.warn('[useSpeech] Unlocked audio play rejected, trying WebAudio:', err?.message || err);

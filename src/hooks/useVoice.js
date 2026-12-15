@@ -1,4 +1,4 @@
-import { useCallback, useRef, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import useChatStore from '../store/useChatStore';
@@ -12,23 +12,187 @@ import useVoiceAction from './useVoiceAction';
 // --- Constants ---
 const MAX_RECORDING_DURATION_MS = 30000;
 const MAX_CONTINUOUS_UTTERANCE_MS = 15000;
+const MIN_AUDIO_BYTES = 400;
 const VAD_SILENCE_MS = 1400;
 const VAD_RMS_THRESHOLD = 0.018;
-const AUDIO_BITRATE = 64000; // ✅ Improved from 16000 for better STT accuracy
+const VAD_DESKTOP_BARGE_IN_THRESHOLD = 0.045;
+const VAD_DESKTOP_BARGE_IN_FRAMES = 3;
+const AUDIO_BITRATE = 64000;
 const AUDIO_MIME_TYPES = [
   'audio/webm;codecs=opus',
   'audio/webm',
   'audio/ogg;codecs=opus',
+  'audio/mp4;codecs=mp4a.40.2',
   'audio/mp4',
   'audio/aac',
 ];
 
+function isAppleMobileOrSafari() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  const isSafari =
+    /Safari/i.test(ua) && !/Chrome|Chromium|Android|Edg|CriOS|FxiOS/i.test(ua);
+  return isIOS || isSafari;
+}
+
+function isMobileDevice() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)')?.matches;
+  const mobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  return Boolean(coarsePointer || mobileUa);
+}
+
+function shouldSkipTimeslice(mimeType) {
+  const m = (mimeType || '').toLowerCase();
+  return isAppleMobileOrSafari() || m.includes('mp4') || m.includes('m4a') || m.includes('aac');
+}
+
 function getSupportedMimeType() {
   if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') return '';
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
   for (const type of AUDIO_MIME_TYPES) {
-    if (MediaRecorder.isTypeSupported(type)) return type;
+    try {
+      if (MediaRecorder.isTypeSupported(type)) return type;
+    } catch {
+      /* ignore unsupported probe */
+    }
   }
   return '';
+}
+
+function createMediaRecorder(stream, mimeType) {
+  const candidates = [];
+  if (mimeType) {
+    candidates.push({ mimeType, audioBitsPerSecond: AUDIO_BITRATE });
+    candidates.push({ mimeType });
+  }
+  candidates.push({ audioBitsPerSecond: AUDIO_BITRATE });
+  candidates.push(undefined);
+
+  let lastErr;
+  for (const opts of candidates) {
+    try {
+      return opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('MediaRecorder could not be initialized');
+}
+
+function resolveFinalMimeType(recorderMime, preferredMime) {
+  if (recorderMime && recorderMime.trim()) return recorderMime;
+  if (preferredMime && preferredMime.trim()) return preferredMime;
+  return isAppleMobileOrSafari() ? 'audio/mp4' : 'audio/webm';
+}
+
+async function acquireMicStream() {
+  if (typeof window === 'undefined' || !navigator?.mediaDevices?.getUserMedia) {
+    const insecure = typeof window !== 'undefined' && window.isSecureContext === false;
+    const err = new Error(
+      insecure
+        ? 'Microphone requires an HTTPS connection.'
+        : 'Microphone recording is not available in this browser.'
+    );
+    err.code = insecure ? 'INSECURE_CONTEXT' : 'MEDIA_UNAVAILABLE';
+    throw err;
+  }
+
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+  } catch (err) {
+    const nonConstraintError =
+      err?.name === 'NotAllowedError' ||
+      err?.name === 'PermissionDeniedError' ||
+      err?.name === 'NotFoundError' ||
+      err?.name === 'DevicesNotFoundError';
+    if (nonConstraintError) throw err;
+
+    // Fallback for mobile drivers that reject optional audio processing constraints
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+function mapMicErrorToBilingual(err) {
+  if (err?.code === 'INSECURE_CONTEXT') {
+    return {
+      en: 'Microphone requires HTTPS. Please open AgriMax using a secure https:// link.',
+      ur: 'مائیکروفون کے لیے محفوظ HTTPS لنک درکار ہے۔ براہ کرم https:// لنک استعمال کریں۔',
+    };
+  }
+  if (err?.code === 'MEDIA_UNAVAILABLE') {
+    return {
+      en: 'Microphone is unavailable in this in-app browser. Please open AgriMax in Chrome or Safari.',
+      ur: 'اس براؤزر میں مائیکروفون دستیاب نہیں۔ براہ کرم Chrome یا Safari میں کھولیں۔',
+    };
+  }
+  if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+    return {
+      en: 'Microphone permission denied. Please allow microphone access in your browser settings.',
+      ur: 'مائیکروفون کی اجازت نہیں ملی۔ براہ کرم براؤزر سیٹنگز میں مائیک کی اجازت دیں۔',
+    };
+  }
+  if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+    return {
+      en: 'No microphone found on this device.',
+      ur: 'اس ڈیوائس پر کوئی مائیکروفون نہیں ملا۔',
+    };
+  }
+  if (err?.name === 'NotReadableError' || err?.name === 'AbortError' || err?.name === 'TrackStartError') {
+    return {
+      en: 'Microphone is busy in another app or call. Close other apps and try again.',
+      ur: 'مائیکروفون کسی اور ایپ یا کال میں مصروف ہے۔ دوسری ایپس بند کر کے دوبارہ کوشش کریں۔',
+    };
+  }
+  return {
+    en: `Microphone error: ${err?.message || 'Could not access audio'}`,
+    ur: 'مائیکروفون دستیاب نہیں ہے۔ براہ کرم دوبارہ کوشش کریں۔',
+  };
+}
+
+// Module-level push-to-talk recording singleton so multiple UI buttons share the active recorder
+const recordingRuntime = {
+  mediaRecorder: null,
+  stream: null,
+  audioChunks: [],
+  mimeType: '',
+  timerInterval: null,
+  autoStopTimer: null,
+  resolveStopPromise: null,
+  isStarting: false,
+  isStopping: false,
+  startedAt: 0,
+  abortController: null,
+  lifecycleBound: false,
+};
+
+function clearRecordingTimers() {
+  if (recordingRuntime.timerInterval) {
+    clearInterval(recordingRuntime.timerInterval);
+    recordingRuntime.timerInterval = null;
+  }
+  if (recordingRuntime.autoStopTimer) {
+    clearTimeout(recordingRuntime.autoStopTimer);
+    recordingRuntime.autoStopTimer = null;
+  }
+}
+
+function releaseMicStream() {
+  if (recordingRuntime.stream) {
+    recordingRuntime.stream.getTracks().forEach((track) => {
+      try { track.stop(); } catch {}
+    });
+    recordingRuntime.stream = null;
+  }
 }
 
 // Module-level continuous WS session manager so multiple useVoice() consumers stay in sync
@@ -44,6 +208,8 @@ const continuousSession = {
   isSpeakingUtterance: false,
   speechStartAt: 0,
   lastVoiceAt: 0,
+  bargeInFrames: 0,
+  echoCooldownUntil: 0,
   active: false,
   wsState: 'IDLE',
 };
@@ -51,6 +217,8 @@ const continuousSession = {
 function teardownContinuousResources() {
   continuousSession.active = false;
   continuousSession.isSpeakingUtterance = false;
+  continuousSession.bargeInFrames = 0;
+  continuousSession.echoCooldownUntil = 0;
   if (continuousSession.vadInterval) {
     clearInterval(continuousSession.vadInterval);
     continuousSession.vadInterval = null;
@@ -70,7 +238,9 @@ function teardownContinuousResources() {
   }
   continuousSession.analyser = null;
   if (continuousSession.stream) {
-    continuousSession.stream.getTracks().forEach((t) => t.stop());
+    continuousSession.stream.getTracks().forEach((t) => {
+      try { t.stop(); } catch {}
+    });
     continuousSession.stream = null;
   }
   if (continuousSession.client) {
@@ -80,19 +250,32 @@ function teardownContinuousResources() {
   continuousSession.wsState = 'IDLE';
 }
 
-export function useVoice() {
-  // Refs
-  const mediaRecorderRef = useRef(null);
-  const streamRef = useRef(null);
-  const audioChunksRef = useRef([]);
-  const timerIntervalRef = useRef(null);
-  const autoStopTimerRef = useRef(null);
-  const resolveStopPromiseRef = useRef(null);
-  
-  // ✅ NEW: Race condition guards
-  const isStartingRef = useRef(false);
-  const abortControllerRef = useRef(null);
+function cancelActiveRecordingSilently() {
+  clearRecordingTimers();
+  recordingRuntime.isStarting = false;
+  recordingRuntime.isStopping = false;
 
+  const rec = recordingRuntime.mediaRecorder;
+  recordingRuntime.mediaRecorder = null;
+  if (rec && rec.state !== 'inactive') {
+    try {
+      rec.ondataavailable = null;
+      rec.onstop = null;
+      rec.onerror = null;
+      rec.stop();
+    } catch {}
+  }
+  releaseMicStream();
+  recordingRuntime.audioChunks = [];
+  recordingRuntime.mimeType = '';
+  recordingRuntime.resolveStopPromise = null;
+
+  const store = useChatStore.getState();
+  store.setRecording(false);
+  store.setRecordingDuration(0);
+}
+
+export function useVoice() {
   // Shallow Store Selector
   const {
     language,
@@ -149,7 +332,7 @@ export function useVoice() {
     );
   });
 
-  // ✅ NEW: Warn user on tab close during recording
+  // Warn user on tab close during recording
   useEffect(() => {
     const handleBeforeUnload = (e) => {
       if (isRecording) {
@@ -161,68 +344,61 @@ export function useVoice() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isRecording]);
 
-  // Cleanup on unmount
+  // Bind a single global mobile background/screen-lock mic cleanup listener
   useEffect(() => {
-    return () => {
-      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-      if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
-      // NOTE: Do not abort abortControllerRef on component unmount to prevent cutting
-      // the TCP pipe while backend STT/LLM/TTS is processing (prevents Broken pipe).
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
+    if (typeof window === 'undefined' || typeof document === 'undefined' || recordingRuntime.lifecycleBound) {
+      return undefined;
+    }
+    recordingRuntime.lifecycleBound = true;
+
+    const cleanupOnBackground = () => {
+      if (recordingRuntime.stream || recordingRuntime.mediaRecorder || recordingRuntime.isStarting) {
+        cancelActiveRecordingSilently();
       }
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
+      if (continuousSession.active) {
+        try {
+          if (continuousSession.client?.isConnected()) {
+            continuousSession.client.stopListening();
+          }
+        } catch {}
+        cancelSpeech();
+        teardownContinuousResources();
+        const store = useChatStore.getState();
+        store.setContinuousMode(false);
+        store.setWsState('IDLE');
+        store.setRecording(false);
+        store.setProcessing(false);
+        store.setAwaitingConfirmation(false);
       }
     };
-  }, []);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        cleanupOnBackground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', cleanupOnBackground);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', cleanupOnBackground);
+      recordingRuntime.lifecycleBound = false;
+    };
+  }, [cancelSpeech]);
 
   const releaseMicrophone = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
+    releaseMicStream();
   }, []);
 
   const requestMicPermission = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError({
-        en: 'Microphone recording is not supported in this browser.',
-        ur: 'یہ براؤزر مائیکروفون ریکارڈنگ کو سپورٹ نہیں کرتا۔',
-      });
-      return false;
-    }
-
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: 16000,
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      });
-      streamRef.current = stream;
+      const stream = await acquireMicStream();
+      recordingRuntime.stream = stream;
       return true;
     } catch (err) {
       console.warn('[useVoice] Mic permission error:', err);
-      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        setError({
-          en: 'Microphone permission denied. Please allow in browser settings.',
-          ur: 'مائیکروفون کی اجازت نہیں ملی۔ براؤزر سیٹنگز میں اجازت دیں۔',
-        });
-      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-        setError({
-          en: 'No microphone found. Please connect a microphone.',
-          ur: 'کوئی مائیکروفون نہیں ملا۔ برائے مہربانی مائیکروفون منسلک کریں۔',
-        });
-      } else {
-        setError({
-          en: `Microphone error: ${err.message || 'Could not access audio'}`,
-          ur: 'مائیکروفون دستیاب نہیں ہے۔',
-        });
-      }
+      setError(mapMicErrorToBilingual(err));
       return false;
     }
   }, [setError]);
@@ -373,41 +549,62 @@ export function useVoice() {
   const stopRecording = useCallback(() => {
     unlockAudio();
     return new Promise((resolve) => {
-      if (timerIntervalRef.current) {
-        clearInterval(timerIntervalRef.current);
-        timerIntervalRef.current = null;
-      }
-      if (autoStopTimerRef.current) {
-        clearTimeout(autoStopTimerRef.current);
-        autoStopTimerRef.current = null;
-      }
-
+      clearRecordingTimers();
       setRecording(false);
+      setRecordingDuration(0);
 
-      const recorder = mediaRecorderRef.current;
-      const mimeType = getSupportedMimeType() || 'audio/webm';
+      const recorder = recordingRuntime.mediaRecorder;
+      const mimeType = resolveFinalMimeType(recorder?.mimeType, recordingRuntime.mimeType);
 
-      if (!recorder || recorder.state === 'inactive') {
-        const blob = new Blob(audioChunksRef.current, { type: mimeType });
-        audioChunksRef.current = [];
+      if (!recorder || recorder.state === 'inactive' || recordingRuntime.isStopping) {
+        const blob = new Blob(recordingRuntime.audioChunks, { type: mimeType });
+        recordingRuntime.audioChunks = [];
+        recordingRuntime.mimeType = '';
+        recordingRuntime.mediaRecorder = null;
+        recordingRuntime.isStopping = false;
         releaseMicrophone();
         resolve(blob);
         return;
       }
 
-      resolveStopPromiseRef.current = resolve;
+      recordingRuntime.isStopping = true;
+      let settled = false;
+      const finish = (blob) => {
+        if (settled) return;
+        settled = true;
+        recordingRuntime.isStopping = false;
+        recordingRuntime.mediaRecorder = null;
+        recordingRuntime.resolveStopPromise = null;
+        resolve(blob);
+      };
+
+      const stopSafetyTimer = setTimeout(() => {
+        console.warn('[useVoice] MediaRecorder stop timeout — finalizing collected chunks');
+        const fallbackBlob = new Blob(recordingRuntime.audioChunks, { type: mimeType });
+        recordingRuntime.audioChunks = [];
+        recordingRuntime.mimeType = '';
+        releaseMicrophone();
+        finish(fallbackBlob);
+      }, 2500);
+
+      recordingRuntime.resolveStopPromise = (blob) => {
+        clearTimeout(stopSafetyTimer);
+        finish(blob);
+      };
 
       try {
         recorder.stop();
       } catch (err) {
+        clearTimeout(stopSafetyTimer);
         console.warn('[useVoice] Error stopping recorder:', err);
-        const blob = new Blob(audioChunksRef.current, { type: mimeType });
-        audioChunksRef.current = [];
+        const blob = new Blob(recordingRuntime.audioChunks, { type: mimeType });
+        recordingRuntime.audioChunks = [];
+        recordingRuntime.mimeType = '';
         releaseMicrophone();
-        resolve(blob);
+        finish(blob);
       }
     });
-  }, [unlockAudio, setRecording, releaseMicrophone]);
+  }, [unlockAudio, setRecording, setRecordingDuration, releaseMicrophone]);
 
   const processAudio = useCallback(async (blob, preferredLangHint = null) => {
     if (!blob || blob.size === 0) return null;
@@ -417,11 +614,11 @@ export function useVoice() {
     setProcessing(true);
     setError(null);
 
-    // ⚡ Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
+    // Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    recordingRuntime.abortController = controller;
     const timeoutId = setTimeout(() => {
-      if (abortControllerRef.current === controller) {
+      if (recordingRuntime.abortController === controller) {
         controller.abort();
       }
     }, 60000);
@@ -470,60 +667,68 @@ export function useVoice() {
     } finally {
       clearTimeout(timeoutId);
       setProcessing(false);
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
+      if (recordingRuntime.abortController === controller) {
+        recordingRuntime.abortController = null;
       }
     }
   }, [unlockAudio, cancelSpeech, handleVoiceResponse, language, sessionId, setError, setProcessing]);
 
   const stopAndProcessAudio = useCallback(async (preferredLangHint = null) => {
     const blob = await stopRecording();
-    if (blob && blob.size > 0) {
-      return await processAudio(blob, preferredLangHint);
+    if (!blob || blob.size === 0) return null;
+    if (blob.size < MIN_AUDIO_BYTES) {
+      toast(
+        language === 'ur'
+          ? 'آواز بہت مختصر تھی۔ مائیک دبا کر صاف بولیں اور پھر بند کریں۔'
+          : 'Recording was too short. Tap mic, speak clearly, then tap stop.',
+        { icon: '🎙️', id: 'short-audio-warn' }
+      );
+      return null;
     }
-    return null;
-  }, [stopRecording, processAudio]);
+    return await processAudio(blob, preferredLangHint);
+  }, [stopRecording, processAudio, language]);
 
   const startRecording = useCallback(async () => {
-    // ✅ NEW: Race condition guard - prevent double-click starting 2 recorders
-    if (isStartingRef.current || isRecording) {
+    const storeRecording = useChatStore.getState().isRecording;
+    if (recordingRuntime.isStarting || recordingRuntime.isStopping || storeRecording) {
       console.warn('[useVoice] Recording already in progress');
       return false;
     }
-    isStartingRef.current = true;
+    recordingRuntime.isStarting = true;
 
     try {
+      // Unlock audio synchronously inside the tap gesture before awaiting getUserMedia
       unlockAudio();
       cancelSpeech();
       setError(null);
 
       const hasMic = await requestMicPermission();
-      if (!hasMic || !streamRef.current) return false;
+      if (!hasMic || !recordingRuntime.stream) return false;
 
-      audioChunksRef.current = [];
+      recordingRuntime.audioChunks = [];
       setRecordingDuration(0);
 
       const mimeType = getSupportedMimeType();
-      const options = { audioBitsPerSecond: AUDIO_BITRATE }; // ✅ Improved bitrate
-      if (mimeType) options.mimeType = mimeType;
-
-      const recorder = new MediaRecorder(streamRef.current, options);
+      recordingRuntime.mimeType = mimeType;
+      const recorder = createMediaRecorder(recordingRuntime.stream, mimeType);
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
+          recordingRuntime.audioChunks.push(event.data);
         }
       };
 
       recorder.onstop = () => {
-        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
-        const blob = new Blob(audioChunksRef.current, { type: finalMime });
-        audioChunksRef.current = [];
+        const finalMime = resolveFinalMimeType(recorder.mimeType, mimeType);
+        const blob = new Blob(recordingRuntime.audioChunks, { type: finalMime });
+        recordingRuntime.audioChunks = [];
+        recordingRuntime.mimeType = '';
         releaseMicrophone();
 
-        if (resolveStopPromiseRef.current) {
-          resolveStopPromiseRef.current(blob);
-          resolveStopPromiseRef.current = null;
+        if (recordingRuntime.resolveStopPromise) {
+          const resolver = recordingRuntime.resolveStopPromise;
+          recordingRuntime.resolveStopPromise = null;
+          resolver(blob);
         }
       };
 
@@ -536,16 +741,20 @@ export function useVoice() {
         stopRecording();
       };
 
-      mediaRecorderRef.current = recorder;
-      recorder.start(250);
+      recordingRuntime.mediaRecorder = recorder;
+      if (shouldSkipTimeslice(mimeType)) {
+        recorder.start();
+      } else {
+        recorder.start(250);
+      }
+      recordingRuntime.startedAt = Date.now();
       setRecording(true);
 
-      const startTime = Date.now();
-      timerIntervalRef.current = setInterval(() => {
-        setRecordingDuration(Math.floor((Date.now() - startTime) / 1000));
+      recordingRuntime.timerInterval = setInterval(() => {
+        setRecordingDuration(Math.floor((Date.now() - recordingRuntime.startedAt) / 1000));
       }, 1000);
 
-      autoStopTimerRef.current = setTimeout(async () => {
+      recordingRuntime.autoStopTimer = setTimeout(async () => {
         await stopAndProcessAudio();
       }, MAX_RECORDING_DURATION_MS);
 
@@ -560,27 +769,35 @@ export function useVoice() {
       releaseMicrophone();
       return false;
     } finally {
-      isStartingRef.current = false; // ✅ Always reset
+      recordingRuntime.isStarting = false;
     }
-  }, [unlockAudio, cancelSpeech, requestMicPermission, setError, setRecording, setRecordingDuration, stopRecording, stopAndProcessAudio, releaseMicrophone, isRecording]);
+  }, [unlockAudio, cancelSpeech, requestMicPermission, setError, setRecording, setRecordingDuration, stopRecording, stopAndProcessAudio, releaseMicrophone]);
 
   const cancelRecording = useCallback(() => {
-    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-    if (autoStopTimerRef.current) clearTimeout(autoStopTimerRef.current);
+    clearRecordingTimers();
+    recordingRuntime.isStarting = false;
+    recordingRuntime.isStopping = false;
 
-    // ✅ NEW: Abort any in-flight request
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+    if (recordingRuntime.abortController) {
+      recordingRuntime.abortController.abort();
+      recordingRuntime.abortController = null;
     }
 
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try { mediaRecorderRef.current.stop(); } catch { /* ignore */ }
+    const recorder = recordingRuntime.mediaRecorder;
+    recordingRuntime.mediaRecorder = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+        recorder.stop();
+      } catch { /* ignore */ }
     }
 
     releaseMicrophone();
-    audioChunksRef.current = [];
-    resolveStopPromiseRef.current = null;
+    recordingRuntime.audioChunks = [];
+    recordingRuntime.mimeType = '';
+    recordingRuntime.resolveStopPromise = null;
     setRecording(false);
     setRecordingDuration(0);
   }, [setRecording, setRecordingDuration, releaseMicrophone]);
@@ -594,11 +811,11 @@ export function useVoice() {
     setProcessing(true);
     setError(null);
 
-    // ⚡ Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
+    // Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    recordingRuntime.abortController = controller;
     const timeoutId = setTimeout(() => {
-      if (abortControllerRef.current === controller) {
+      if (recordingRuntime.abortController === controller) {
         controller.abort();
       }
     }, 60000);
@@ -648,8 +865,8 @@ export function useVoice() {
     } finally {
       clearTimeout(timeoutId);
       setProcessing(false);
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
+      if (recordingRuntime.abortController === controller) {
+        recordingRuntime.abortController = null;
       }
     }
   }, [addMessage, unlockAudio, cancelSpeech, handleVoiceResponse, language, sessionId, setError, setProcessing]);
@@ -686,11 +903,19 @@ export function useVoice() {
 
   const startContinuousSession = useCallback(async (preferredLangHint = null) => {
     if (continuousSession.active) return true;
+    // Unlock audio synchronously inside tap handler before async operations (critical on iOS Safari)
+    unlockAudio();
+
     if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
-      setError({
-        en: 'Continuous voice mode is not supported in this browser.',
-        ur: 'یہ براؤزر مسلسل صوتی موڈ کو سپورٹ نہیں کرتا۔',
-      });
+      const insecure = typeof window !== 'undefined' && window.isSecureContext === false;
+      setError(
+        insecure
+          ? mapMicErrorToBilingual({ code: 'INSECURE_CONTEXT' })
+          : {
+              en: 'Continuous voice mode is not supported in this browser.',
+              ur: 'یہ براؤزر مسلسل صوتی موڈ کو سپورٹ نہیں کرتا۔',
+            }
+      );
       return false;
     }
 
@@ -698,18 +923,14 @@ export function useVoice() {
     setError(null);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: 16000,
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      });
+      const stream = await acquireMicStream();
       continuousSession.stream = stream;
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+        audioCtx.resume().catch(() => {});
+      }
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 1024;
@@ -739,6 +960,7 @@ export function useVoice() {
         onResponse: (msg) => {
           handleVoiceResponse(msg, {
             onPlaybackDone: () => {
+              continuousSession.echoCooldownUntil = Date.now() + 450;
               if (continuousSession.client?.isConnected()) {
                 continuousSession.client.notifyPlaybackDone();
               }
@@ -782,12 +1004,11 @@ export function useVoice() {
 
       const mimeType = getSupportedMimeType();
       const timeDomain = new Float32Array(analyser.fftSize);
+      const mobile = isMobileDevice();
 
       const startUtteranceRecorder = () => {
         if (!continuousSession.active || !continuousSession.stream) return;
-        const options = { audioBitsPerSecond: AUDIO_BITRATE };
-        if (mimeType) options.mimeType = mimeType;
-        const rec = new MediaRecorder(continuousSession.stream, options);
+        const rec = createMediaRecorder(continuousSession.stream, mimeType);
         continuousSession.utteranceChunks = [];
         rec.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) {
@@ -795,10 +1016,10 @@ export function useVoice() {
           }
         };
         rec.onstop = async () => {
-          const finalMime = rec.mimeType || mimeType || 'audio/webm';
+          const finalMime = resolveFinalMimeType(rec.mimeType, mimeType);
           const blob = new Blob(continuousSession.utteranceChunks, { type: finalMime });
           continuousSession.utteranceChunks = [];
-          if (!continuousSession.active || blob.size === 0) return;
+          if (!continuousSession.active || blob.size < MIN_AUDIO_BYTES) return;
           if (!continuousSession.client?.isConnected()) return;
           try {
             const buf = await blob.arrayBuffer();
@@ -809,7 +1030,11 @@ export function useVoice() {
           }
         };
         continuousSession.utteranceRecorder = rec;
-        rec.start(200);
+        if (shouldSkipTimeslice(mimeType)) {
+          rec.start();
+        } else {
+          rec.start(200);
+        }
       };
 
       const stopUtteranceRecorder = () => {
@@ -823,6 +1048,9 @@ export function useVoice() {
 
       continuousSession.vadInterval = setInterval(() => {
         if (!continuousSession.active || !continuousSession.analyser) return;
+        if (continuousSession.audioCtx?.state === 'suspended' || continuousSession.audioCtx?.state === 'interrupted') {
+          continuousSession.audioCtx.resume().catch(() => {});
+        }
         continuousSession.analyser.getFloatTimeDomainData(timeDomain);
         let sumSq = 0;
         for (let i = 0; i < timeDomain.length; i += 1) {
@@ -831,15 +1059,27 @@ export function useVoice() {
         const rms = Math.sqrt(sumSq / timeDomain.length);
         const now = Date.now();
         const state = continuousSession.wsState;
+        const speakingNow = state === 'SPEAKING' || useAppStore.getState().isSpeaking;
+
+        if (speakingNow || state === 'PROCESSING') {
+          if (!mobile && rms > VAD_DESKTOP_BARGE_IN_THRESHOLD) {
+            continuousSession.bargeInFrames += 1;
+            if (continuousSession.bargeInFrames >= VAD_DESKTOP_BARGE_IN_FRAMES) {
+              continuousSession.bargeInFrames = 0;
+              cancelSpeech();
+              continuousSession.client?.interrupt();
+            }
+          } else {
+            continuousSession.bargeInFrames = 0;
+          }
+          return;
+        }
+
+        continuousSession.bargeInFrames = 0;
+        if (now < continuousSession.echoCooldownUntil) return;
 
         if (rms > VAD_RMS_THRESHOLD) {
           continuousSession.lastVoiceAt = now;
-          // Barge-in if AI is speaking or processing
-          if (state === 'SPEAKING' || state === 'PROCESSING') {
-            cancelSpeech();
-            continuousSession.client?.interrupt();
-            return;
-          }
           if (
             !continuousSession.isSpeakingUtterance &&
             (state === 'CONTINUOUS_LISTENING' || state === 'LISTENING' || state === 'AWAITING_CONFIRMATION')
@@ -867,10 +1107,22 @@ export function useVoice() {
       teardownContinuousResources();
       setContinuousMode(false);
       setWsState('IDLE');
-      setError({
-        en: 'Could not start hands-free voice session.',
-        ur: 'مسلسل صوتی سیشن شروع نہیں ہو سکا۔',
-      });
+      const isKnownMicErr =
+        err?.code === 'INSECURE_CONTEXT' ||
+        err?.code === 'MEDIA_UNAVAILABLE' ||
+        err?.name === 'NotAllowedError' ||
+        err?.name === 'PermissionDeniedError' ||
+        err?.name === 'NotFoundError' ||
+        err?.name === 'DevicesNotFoundError' ||
+        err?.name === 'NotReadableError';
+      setError(
+        isKnownMicErr
+          ? mapMicErrorToBilingual(err)
+          : {
+              en: 'Could not start hands-free voice session.',
+              ur: 'مسلسل صوتی سیشن شروع نہیں ہو سکا۔',
+            }
+      );
       return false;
     }
   }, [
@@ -884,6 +1136,7 @@ export function useVoice() {
     setProcessing,
     setRecording,
     setWsState,
+    unlockAudio,
   ]);
 
   return {

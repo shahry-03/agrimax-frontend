@@ -70,7 +70,7 @@ export function VoiceButton({
             ? language === 'ur' ? 'ریکارڈنگ بند کریں' : 'Stop recording'
             : language === 'ur' ? 'بولنے کے لیے دبائیں' : 'Press to speak'
         }
-        className={`relative z-10 ${sizeClasses} rounded-full flex flex-col items-center justify-center text-white shadow-lg transition-all duration-300 transform active:scale-95 cursor-pointer select-none focus:outline-none focus:ring-4 focus:ring-offset-2 ${
+        className={`relative z-10 ${sizeClasses} rounded-full flex flex-col items-center justify-center text-white shadow-lg transition-all duration-300 transform active:scale-95 cursor-pointer select-none touch-manipulation focus:outline-none focus:ring-4 focus:ring-offset-2 ${
           activeRecording
             ? 'bg-gradient-to-br from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 focus:ring-red-500/30 shadow-red-500/30 scale-105'
             : isProcessing

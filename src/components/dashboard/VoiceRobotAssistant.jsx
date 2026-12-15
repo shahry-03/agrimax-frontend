@@ -419,7 +419,7 @@ export default function VoiceRobotAssistant() {
           <button
             type="button"
             onClick={handleToggleContinuous}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer touch-manipulation ${
               continuousMode
                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                 : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border-slate-200'
@@ -441,7 +441,7 @@ export default function VoiceRobotAssistant() {
                 if (continuousMode) interruptVoice();
                 else cancelSpeech();
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer touch-manipulation"
               title="Stop audio playback"
             >
               <HiStop className="text-xs text-red-600" />
@@ -465,22 +465,24 @@ export default function VoiceRobotAssistant() {
           <button
             type="button"
             onClick={cancelDialog}
-            className="px-3 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl font-bold cursor-pointer"
+            className="px-3 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl font-bold cursor-pointer touch-manipulation"
           >
             {isUrdu ? 'منسوخ کریں' : 'Cancel'}
           </button>
         </div>
       )}
 
-      {/* ── Microphone Permission Warning (if blocked) ── */}
+      {/* ── Voice Error / Permission Warning ── */}
       {error && (
         <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2 animate-fade-up">
           <div className="flex items-center gap-2">
             <HiExclamationTriangle className="text-amber-600 text-base shrink-0" />
             <span>
-              {isUrdu
-                ? 'مائیکروفون کی اجازت درکار ہے۔ براہ کرم براؤزر سیٹنگز میں مائیک کی اجازت دیں۔'
-                : 'Microphone access is required. Please allow microphone permissions in your browser.'}
+              {typeof error === 'string'
+                ? error
+                : isUrdu
+                ? error?.ur || error?.en || 'مائیکروفون کی اجازت درکار ہے۔ براہ کرم براؤزر سیٹنگز میں مائیک کی اجازت دیں۔'
+                : error?.en || error?.ur || 'Microphone access is required. Please allow microphone permissions in your browser.'}
             </span>
           </div>
           <button
@@ -513,7 +515,7 @@ export default function VoiceRobotAssistant() {
                 ? 'بول کر پوچھیں'
                 : 'Tap to speak'
             }
-            className={`w-20 h-20 sm:w-22 sm:h-22 rounded-full flex items-center justify-center transition-all duration-300 shadow-md cursor-pointer select-none active:scale-95 ${
+            className={`w-20 h-20 sm:w-22 sm:h-22 rounded-full flex items-center justify-center transition-all duration-300 shadow-md cursor-pointer select-none touch-manipulation active:scale-95 ${
               isRecording
                 ? 'bg-[#DC2626] text-white ring-8 ring-red-200 animate-pulse scale-105'
                 : isProcessing
@@ -582,7 +584,7 @@ export default function VoiceRobotAssistant() {
               <button
                 type="button"
                 onClick={handleReplay}
-                className="shrink-0 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F0FDF4] text-[#166534] border border-[#E2E8F0] hover:border-[#166534] text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="shrink-0 px-3.5 py-2 rounded-xl bg-white hover:bg-[#F0FDF4] text-[#166534] border border-[#E2E8F0] hover:border-[#166534] text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer touch-manipulation active:scale-95"
               >
                 <HiSpeakerWave className="text-base text-[#166534]" />
                 <span>{isUrdu ? 'دوبارہ سنیں' : 'Listen Again'}</span>

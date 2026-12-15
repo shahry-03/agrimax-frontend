@@ -101,7 +101,8 @@ export function MainLayout() {
           <button
             type="button"
             onClick={toggleOpen}
-            className={`relative flex items-center justify-center w-14 h-14 -mt-8 rounded-full shadow-lg shadow-emerald-600/30 transition-all duration-300 ${
+            aria-label={language === 'ur' ? 'وائس چیٹ کھولیں' : 'Open voice assistant'}
+            className={`relative flex items-center justify-center w-14 h-14 -mt-8 rounded-full shadow-lg shadow-emerald-600/30 transition-all duration-300 touch-manipulation ${
               isRecording 
                 ? 'bg-red-500 animate-pulse ring-4 ring-red-500/20' 
                 : isProcessing 
