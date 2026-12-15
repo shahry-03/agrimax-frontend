@@ -114,6 +114,8 @@ export function LoginPage() {
   const [resetToken, setResetToken] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [resendingVerif, setResendingVerif] = useState(false);
+  const [demoVerifyToken, setDemoVerifyToken] = useState('');
+  const [verifyingDemoEmail, setVerifyingDemoEmail] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -443,15 +445,22 @@ export function LoginPage() {
     }
     setLoading(true);
     setError('');
+    setDemoVerifyToken('');
     try {
-      await authApi.buyerRegister({
+      const res = await authApi.buyerRegister({
         name: buyerName.trim(),
         email: buyerEmail.trim(),
         password: buyerPassword,
       });
 
+      const returnedToken = res?.data?.data?.demoVerificationToken || '';
+      setDemoVerifyToken(returnedToken);
       setSuccessMsg(
-        isUrdu
+        returnedToken
+          ? isUrdu
+            ? 'اکاؤنٹ بن گیا! ڈیمو موڈ میں تصدیق کے لیے نیچے "ابھی ای میل تصدیق کریں" پر کلک کریں۔'
+            : 'Registration successful! Click "Verify Email Now" below to activate your account in Demo Mode.'
+          : isUrdu
           ? 'اکاؤنٹ بن گیا! براہ کرم اپنی ای میل میں تصدیقی لنک چیک کریں۔'
           : 'Registration successful! Please check your email to verify your account.'
       );
@@ -476,16 +485,53 @@ export function LoginPage() {
     }
     setResendingVerif(true);
     try {
-      await authApi.buyerResendVerification(email);
-      toast.success(
-        isUrdu
-          ? 'اگر ای میل رجسٹرڈ ہے تو تصدیقی لنک دوبارہ بھیج دیا گیا ہے'
-          : 'Verification link sent if email is registered and unverified'
-      );
+      const res = await authApi.buyerResendVerification(email);
+      const returnedToken = res?.data?.data?.demoVerificationToken || '';
+      if (returnedToken) {
+        setDemoVerifyToken(returnedToken);
+        setError('');
+        setSuccessMsg(
+          isUrdu
+            ? 'ڈیمو موڈ: تصدیقی ٹوکن تیار ہے! نیچے "ابھی ای میل تصدیق کریں" پر کلک کریں۔'
+            : 'Demo Mode: verification ready! Click "Verify Email Now" below to verify your email.'
+        );
+        toast.success(isUrdu ? 'تصدیقی بٹن نیچے دستیاب ہے' : 'Instant verification ready below!');
+      } else {
+        toast.success(
+          isUrdu
+            ? 'اگر ای میل رجسٹرڈ ہے تو تصدیقی لنک دوبارہ بھیج دیا گیا ہے'
+            : 'Verification link sent if email is registered and unverified'
+        );
+      }
     } catch (err) {
       toast.error(getErrorMessage(err, language) || (isUrdu ? 'ای میل نہیں بھیجی جا سکی' : 'Could not resend verification email'));
     } finally {
       setResendingVerif(false);
+    }
+  };
+
+  // One-click Demo Mode email verification
+  const handleDemoVerifyEmail = async () => {
+    if (!demoVerifyToken || verifyingDemoEmail) return;
+    setVerifyingDemoEmail(true);
+    setError('');
+    try {
+      await authApi.buyerVerifyEmail(demoVerifyToken);
+      setDemoVerifyToken('');
+      setBuyerMode('login');
+      setSuccessMsg(
+        isUrdu
+          ? 'ای میل کی تصدیق ہو گئی! اب آپ لاگ ان کر سکتے ہیں۔'
+          : 'Email verified! You can now log in.'
+      );
+      toast.success(isUrdu ? 'ای میل تصدیق ہو گئی!' : 'Email verified! You can now sign in.');
+    } catch (err) {
+      setError(
+        getErrorMessage(err, language) ||
+        (isUrdu ? 'ای میل تصدیق ناکام رہی۔ دوبارہ کوشش کریں۔' : 'Email verification failed. Try resending the verification link.')
+      );
+    } finally {
+      setVerifyingDemoEmail(false);
     }
   };
 
@@ -495,13 +541,24 @@ export function LoginPage() {
     if (!forgotEmail) return;
     setLoading(true);
     try {
-      await authApi.buyerForgotPassword(forgotEmail.trim());
+      const res = await authApi.buyerForgotPassword(forgotEmail.trim());
+      const demoReset = res?.data?.data?.demoResetToken || '';
       setShowForgotModal(false);
-      toast.success(
-        isUrdu
-          ? 'پاس ورڈ ری سیٹ کا لنک ای میل پر بھیج دیا گیا ہے'
-          : 'Password reset link sent to your email'
-      );
+      if (demoReset) {
+        setResetToken(demoReset);
+        setShowResetModal(true);
+        toast.success(
+          isUrdu
+            ? 'ڈیمو موڈ: پاس ورڈ ری سیٹ ٹوکن خودکار بھر دیا گیا ہے'
+            : 'Demo Mode: reset token prefilled below'
+        );
+      } else {
+        toast.success(
+          isUrdu
+            ? 'پاس ورڈ ری سیٹ کا لنک ای میل پر بھیج دیا گیا ہے'
+            : 'Password reset link sent to your email'
+        );
+      }
     } catch (err) {
       toast.error(
         getErrorMessage(err, language) ||
@@ -938,6 +995,31 @@ export function LoginPage() {
                 {isUrdu ? 'نیا اکاؤنٹ بنائیں' : 'Create Account'}
               </button>
             </div>
+
+            {demoVerifyToken && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wide">
+                    {isUrdu ? 'ڈیمو موڈ ای میل تصدیق' : 'Demo Mode Verification'}
+                  </p>
+                  <p className="text-xs text-amber-900 font-medium leading-snug mt-0.5">
+                    {isUrdu
+                      ? 'فوری طور پر اپنا خریدار اکاؤنٹ فعال کرنے کے لیے کلک کریں۔'
+                      : 'SMTP demo mode is active — click to verify your email immediately.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDemoVerifyEmail}
+                  disabled={verifyingDemoEmail}
+                  className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                >
+                  {verifyingDemoEmail
+                    ? (isUrdu ? 'تصدیق ہو رہی ہے...' : 'Verifying...')
+                    : (isUrdu ? 'ابھی ای میل تصدیق کریں' : 'Verify Email Now')}
+                </button>
+              </div>
+            )}
 
             {buyerMode === 'login' ? (
               <form onSubmit={handleBuyerLogin} className="space-y-4">
