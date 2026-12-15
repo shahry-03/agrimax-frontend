@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import {
   HiPaperAirplane,
   HiSpeakerWave,
@@ -10,7 +11,10 @@ import {
   HiLanguage,
   HiSparkles,
   HiOutlineChatBubbleLeftRight,
+  HiOutlineHandThumbUp,
+  HiOutlineHandThumbDown,
 } from 'react-icons/hi2';
+import { aiApi } from '../services/api';
 import useChatStore from '../store/useChatStore';
 import useVoice from '../hooks/useVoice';
 import useSpeech from '../hooks/useSpeech';
@@ -50,6 +54,7 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
   const location = useLocation();
   const {
     messages,
+    sessionId,
     language,
     setLanguage,
     clearChat,
@@ -69,6 +74,10 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
 
   const [inputText, setInputText] = useState('');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [feedbackState, setFeedbackState] = useState({});
+  const [correctingMsgKey, setCorrectingMsgKey] = useState(null);
+  const [correctionText, setCorrectionText] = useState('');
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const messagesEndRef = useRef(null);
   const listRef = useRef(null);
   const isNearBottomRef = useRef(true);
@@ -155,6 +164,63 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
       console.warn('Failed to save advice:', err);
     }
   }, []);
+
+  const findPrecedingQuestion = useCallback(
+    (msgIndex) => {
+      for (let i = msgIndex - 1; i >= 0; i -= 1) {
+        if (messages[i]?.sender === 'user' && messages[i]?.text) {
+          return messages[i].text;
+        }
+      }
+      return 'AgriMax assistant question';
+    },
+    [messages]
+  );
+
+  const handleThumbsUp = async (msg, msgKey, idx, primaryText) => {
+    if (submittingFeedback || feedbackState[msgKey]) return;
+    setSubmittingFeedback(true);
+    try {
+      await aiApi.submitFeedback({
+        question: findPrecedingQuestion(idx),
+        previousAnswer: primaryText || msg.messageEn || msg.messageUr || '',
+        rating: 'UP',
+        sessionId,
+      });
+      setFeedbackState((prev) => ({ ...prev, [msgKey]: 'UP' }));
+      toast.success(language === 'ur' ? 'محفوظ ہو گیا! شکریہ' : 'Verified & saved to memory!');
+    } catch {
+      toast.error(language === 'ur' ? 'فیڈبیک محفوظ نہ ہو سکا' : 'Could not save feedback');
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
+
+  const handleSubmitCorrection = async (e, msg, msgKey, idx, primaryText) => {
+    e?.preventDefault();
+    const clean = correctionText.trim();
+    if (!clean || submittingFeedback) return;
+    setSubmittingFeedback(true);
+    try {
+      await aiApi.submitFeedback({
+        question: findPrecedingQuestion(idx),
+        previousAnswer: primaryText || msg.messageEn || msg.messageUr || '',
+        rating: 'DOWN',
+        correction: clean,
+        sessionId,
+      });
+      setFeedbackState((prev) => ({ ...prev, [msgKey]: 'CORRECTED' }));
+      setCorrectingMsgKey(null);
+      setCorrectionText('');
+      toast.success(
+        language === 'ur' ? 'شکریہ! ایگری میکس نے یہ سیکھ لیا ہے۔' : 'Thanks! AgriMax learned this.'
+      );
+    } catch {
+      toast.error(language === 'ur' ? 'درستگی محفوظ نہ ہو سکی' : 'Could not save correction');
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
 
   return (
     <div
@@ -333,11 +399,73 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
 
                   <div className="flex items-center justify-between gap-2 mt-3 pt-2 border-t border-slate-100 text-[10px] text-slate-400">
                     <BdiSpan className="font-medium">{timeStr}</BdiSpan>
-                    <button onClick={() => handleReplay(msg)} className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-50 text-slate-500 hover:text-[#166534] transition-colors cursor-pointer">
-                      <HiSpeakerWave className="text-xs" />
-                      <span className="font-semibold">{language === 'ur' ? 'سنیں' : 'Listen'}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {msg.id !== 'welcome-1' && (() => {
+                        const msgKey = msg.id || `idx_${idx}`;
+                        const fbStatus = feedbackState[msgKey];
+                        if (fbStatus === 'UP' || fbStatus === 'CORRECTED') {
+                          return (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">
+                              <HiCheck className="text-xs" />
+                              {language === 'ur' ? 'سیکھ لیا' : 'Learned'}
+                            </span>
+                          );
+                        }
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleThumbsUp(msg, msgKey, idx, primaryText)}
+                              disabled={submittingFeedback}
+                              className="p-1 rounded-md hover:bg-emerald-50 text-slate-400 hover:text-emerald-600 transition-colors cursor-pointer touch-manipulation"
+                              title={language === 'ur' ? 'درست جواب' : 'Helpful answer'}
+                              aria-label="Helpful answer"
+                            >
+                              <HiOutlineHandThumbUp className="text-xs" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCorrectingMsgKey(correctingMsgKey === msgKey ? null : msgKey);
+                                setCorrectionText('');
+                              }}
+                              disabled={submittingFeedback}
+                              className="p-1 rounded-md hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer touch-manipulation"
+                              title={language === 'ur' ? 'صحیح جواب سکھائیں' : 'Correct / Teach AI'}
+                              aria-label="Teach better answer"
+                            >
+                              <HiOutlineHandThumbDown className="text-xs" />
+                            </button>
+                          </>
+                        );
+                      })()}
+                      <button onClick={() => handleReplay(msg)} className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-50 text-slate-500 hover:text-[#166534] transition-colors cursor-pointer touch-manipulation">
+                        <HiSpeakerWave className="text-xs" />
+                        <span className="font-semibold">{language === 'ur' ? 'سنیں' : 'Listen'}</span>
+                      </button>
+                    </div>
                   </div>
+                  {msg.id !== 'welcome-1' && correctingMsgKey === (msg.id || `idx_${idx}`) && (
+                    <form
+                      onSubmit={(e) => handleSubmitCorrection(e, msg, msg.id || `idx_${idx}`, idx, primaryText)}
+                      className="mt-2 pt-2 border-t border-amber-100 flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={correctionText}
+                        onChange={(e) => setCorrectionText(e.target.value)}
+                        placeholder={language === 'ur' ? 'صحیح جواب یہاں لکھیں...' : 'Teach AgriMax the right answer...'}
+                        className="flex-1 min-w-0 bg-amber-50/70 border border-amber-200 rounded-lg px-2.5 py-1 text-[11px] text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!correctionText.trim() || submittingFeedback}
+                        className="px-2.5 py-1 rounded-lg bg-[#166534] hover:bg-[#14532D] disabled:opacity-40 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        {language === 'ur' ? 'سکھائیں' : 'Teach'}
+                      </button>
+                    </form>
+                  )}
                 </div>
               </div>
             </div>

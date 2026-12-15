@@ -561,6 +561,7 @@ export const aiApi = {
   getCacheStats: (config = {}) => api.get('/ai/cache/stats', config),
   getLlmStatus: (config = {}) => api.get('/ai/llm/status', config),
   getLanguageMetrics: (config = {}) => api.get('/ai/language/metrics', config),
+  submitFeedback: (payload, config = {}) => api.post('/ai/rag/feedback', payload, config),
 };
 
 export const ragApi = {
