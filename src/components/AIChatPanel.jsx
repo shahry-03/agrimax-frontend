@@ -359,10 +359,11 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
           }
 
           const msgLang = (msg.detectedLanguage || language || 'en').toLowerCase();
-          const isRtlMsg = msgLang === 'ur' || msgLang === 'sd' || msgLang === 'ps';
           const primaryText =
             msg.spokenText ||
             (msgLang === 'ur' ? msg.messageUr || msg.messageEn : msg.messageEn || msg.messageUr);
+          const hasRtlScript = /[\u0600-\u06FF\u0750-\u077F]/.test(primaryText || '');
+          const isRtlMsg = hasRtlScript || msgLang === 'sd' || msgLang === 'ps';
           const secondaryText = isRtlMsg ? msg.messageEn : msg.messageUr;
           const badgeInfo = intent && INTENT_LABELS[intent];
 
