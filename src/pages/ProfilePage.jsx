@@ -52,7 +52,7 @@ function parseUserAgent(ua) {
 }
 
 // ── Voice command examples (human-friendly, no tech codes) ──
-const VOICE_COMMANDS = [
+const FARMER_VOICE_COMMANDS = [
   {
     icon: '🌾',
     titleEn: 'Check crop prices',
@@ -90,8 +90,46 @@ const VOICE_COMMANDS = [
   },
 ];
 
+const BUYER_VOICE_COMMANDS = [
+  {
+    icon: '🌾',
+    titleEn: 'Check crop prices',
+    titleUr: 'فصل کی قیمت دیکھیں',
+    exampleEn: '"What is today\'s wheat price?"',
+    exampleUr: '"آج گندم کی قیمت کیا ہے؟"',
+  },
+  {
+    icon: '👛',
+    titleEn: 'Check your wallet',
+    titleUr: 'اپنا والیٹ دیکھیں',
+    exampleEn: '"Show my wallet balance"',
+    exampleUr: '"میرا والیٹ بیلنس دکھاؤ"',
+  },
+  {
+    icon: '🏷️',
+    titleEn: 'View your bids',
+    titleUr: 'اپنی بولیاں دیکھیں',
+    exampleEn: '"Show my bids"',
+    exampleUr: '"میری بولیاں دکھاؤ"',
+  },
+  {
+    icon: '📦',
+    titleEn: 'Check your orders & deals',
+    titleUr: 'اپنے سودے اور آرڈرز دیکھیں',
+    exampleEn: '"Check my orders"',
+    exampleUr: '"میرے آرڈرز دکھاؤ"',
+  },
+  {
+    icon: '🧭',
+    titleEn: 'Navigate the app',
+    titleUr: 'ایپ میں جائیں',
+    exampleEn: '"Open marketplace"',
+    exampleUr: '"مارکیٹ کھولو"',
+  },
+];
+
 // ── Avatar options ──
-const AVATAR_EMOJIS = ['👨‍🌾', '👩‍🌾', '🧑‍🌾', '👨‍🍳', '🧕', '👴', '👵', '🌱'];
+const AVATAR_EMOJIS = ['💼', '🧑‍💼', '👩‍💼', '👨‍🌾', '👩‍🌾', '🧑‍🌾', '🧕', '🌱'];
 
 // ── Logout confirmation modal ──
 function LogoutConfirmModal({ isOpen, onClose, onConfirm, isUrdu }) {
@@ -148,17 +186,17 @@ function LogoutConfirmModal({ isOpen, onClose, onConfirm, isUrdu }) {
 }
 
 // ── Edit Profile Modal ──
-function EditProfileModal({ isOpen, onClose, onSave, currentName, currentAvatar, isUrdu }) {
+function EditProfileModal({ isOpen, onClose, onSave, currentName, currentAvatar, defaultAvatar = '👨‍🌾', isUrdu }) {
   const [name, setName] = useState(currentName || '');
-  const [avatar, setAvatar] = useState(currentAvatar || '👨‍🌾');
+  const [avatar, setAvatar] = useState(currentAvatar || defaultAvatar);
 
   // Reset when opened
   useEffect(() => {
     if (isOpen) {
       setName(currentName || '');
-      setAvatar(currentAvatar || '👨‍🌾');
+      setAvatar(currentAvatar || defaultAvatar);
     }
-  }, [isOpen, currentName, currentAvatar]);
+  }, [isOpen, currentName, currentAvatar, defaultAvatar]);
 
   if (!isOpen) return null;
 
@@ -1092,7 +1130,7 @@ export function ProfilePage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {VOICE_COMMANDS.map((cmd, idx) => (
+          {(userRole === 'BUYER' ? BUYER_VOICE_COMMANDS : FARMER_VOICE_COMMANDS).map((cmd, idx) => (
             <div
               key={idx}
               className="bg-white/70 backdrop-blur-sm border border-emerald-200/60 rounded-xl p-3 hover:bg-white hover:border-emerald-300 transition-all cursor-default group"
@@ -1177,6 +1215,7 @@ export function ProfilePage() {
         onSave={handleEditProfileSave}
         currentName={user?.name}
         currentAvatar={user?.avatar}
+        defaultAvatar={roleInfo.emoji}
         isUrdu={isUrdu}
       />
 

@@ -283,6 +283,9 @@ export default function Header() {
                 <span className="hidden sm:inline-block max-w-[100px] truncate text-slate-700 font-bold leading-none">
                   {displayName}
                 </span>
+                <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide leading-none">
+                  {language === 'ur' ? roleInfo.ur : roleInfo.en}
+                </span>
                 <HiChevronDown
                   className={`text-xs text-slate-400 transition-transform duration-300 ${
                     userMenuOpen ? 'rotate-180 text-emerald-600' : ''

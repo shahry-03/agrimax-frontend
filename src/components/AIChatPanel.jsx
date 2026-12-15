@@ -15,6 +15,7 @@ import {
   HiOutlineHandThumbDown,
 } from 'react-icons/hi2';
 import { aiApi } from '../services/api';
+import useAppStore from '../store/useAppStore';
 import useChatStore from '../store/useChatStore';
 import useVoice from '../hooks/useVoice';
 import useSpeech from '../hooks/useSpeech';
@@ -27,11 +28,11 @@ const PAGE_NAMES = {
   '/marketplace': { en: 'Marketplace', ur: 'مارکیٹ' },
   '/prices': { en: 'Mandi Rates', ur: 'منڈی ریٹس' },
   '/wallet': { en: 'Digital Wallet', ur: 'والیٹ' },
-  '/profile': { en: 'Farmer Profile', ur: 'پروفائل' },
+  '/profile': { en: 'Profile', ur: 'پروفائل' },
   '/settings': { en: 'Settings', ur: 'ترتیبات' },
   '/my-posts': { en: 'My Sell Posts', ur: 'میری پوسٹس' },
   '/notifications': { en: 'Notifications', ur: 'اطلاعات' },
-  '/login': { en: 'Farmer Login', ur: 'لاگ ان' },
+  '/login': { en: 'Account Login', ur: 'لاگ ان' },
 };
 
 const INTENT_LABELS = {
@@ -50,8 +51,17 @@ const QUICK_SUGGESTIONS = [
   { en: 'Farming Advice', ur: 'فصل کا مشورہ' },
 ];
 
+const BUYER_QUICK_SUGGESTIONS = [
+  { en: 'Wheat Price', ur: 'گندم کی قیمت' },
+  { en: 'My Wallet', ur: 'میرا والیٹ' },
+  { en: 'My Bids', ur: 'میری بولیاں' },
+  { en: 'Open Marketplace', ur: 'مارکیٹ کھولو' },
+];
+
 export function AIChatPanel({ isDrawer = false, onClose }) {
   const location = useLocation();
+  const user = useAppStore((s) => s.user);
+  const isBuyer = (user?.role || '').toUpperCase() === 'BUYER';
   const {
     messages,
     sessionId,
@@ -82,10 +92,13 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
   const listRef = useRef(null);
   const isNearBottomRef = useRef(true);
 
-  const currentPage = PAGE_NAMES[location.pathname] || {
-    en: location.pathname.replace('/', '') || 'Dashboard',
-    ur: location.pathname.replace('/', '') || 'ڈیش بورڈ',
-  };
+  const currentPage =
+    location.pathname === '/profile' && isBuyer
+      ? { en: 'Buyer Profile', ur: 'خریدار پروفائل' }
+      : PAGE_NAMES[location.pathname] || {
+          en: location.pathname.replace('/', '') || 'Dashboard',
+          ur: location.pathname.replace('/', '') || 'ڈیش بورڈ',
+        };
 
   const handleScroll = () => {
     if (!listRef.current) return;
@@ -490,7 +503,7 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
           <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider shrink-0 flex items-center gap-1">
             <HiOutlineChatBubbleLeftRight /> {language === 'ur' ? 'تجویز:' : 'Try:'}
           </span>
-          {QUICK_SUGGESTIONS.map((item, idx) => {
+          {(isBuyer ? BUYER_QUICK_SUGGESTIONS : QUICK_SUGGESTIONS).map((item, idx) => {
             const label = language === 'ur' ? item.ur : item.en;
             return (
               <button

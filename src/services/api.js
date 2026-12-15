@@ -503,6 +503,7 @@ export const marketplaceApi = {
 export const walletApi = {
   getBalance: (config = {}) => api.get('/wallet/balance', config),
   getTransactions: (config = {}) => api.get('/wallet/transactions', config),
+  topUp: (data, config = {}) => api.post('/wallet/topup', data, config),
   requestWithdrawal: (data, config = {}) =>
     api.post('/wallet/withdraw', data, config),
 };

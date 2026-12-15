@@ -8,6 +8,8 @@ import {
   HiOutlineShieldCheck,
   HiOutlineArrowPath,
   HiOutlineChartBar,
+  HiOutlinePlusCircle,
+  HiOutlineExclamationTriangle,
 } from 'react-icons/hi2';
 import { dashboardApi } from '../../services/api';
 import useAppStore from '../../store/useAppStore';
@@ -56,22 +58,50 @@ export default function RoleDashboardSection() {
     <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold uppercase">
-            <HiOutlineChartBar className="text-sm" />
-            {role === 'FARMER'
-              ? isUrdu ? 'کسان ڈیش بورڈ' : 'Farmer Overview'
-              : role === 'BUYER'
-              ? isUrdu ? 'خریدار ڈیش بورڈ' : 'Buyer Overview'
-              : isUrdu ? 'ایڈمن ڈیش بورڈ' : 'Admin Overview'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold uppercase">
+              <HiOutlineChartBar className="text-sm" />
+              {role === 'FARMER'
+                ? isUrdu ? 'کسان ڈیش بورڈ' : 'Farmer Overview'
+                : role === 'BUYER'
+                ? isUrdu ? 'خریدار ڈیش بورڈ' : 'Buyer Dashboard'
+                : isUrdu ? 'ایڈمن ڈیش بورڈ' : 'Admin Overview'}
+            </span>
+            {role === 'BUYER' && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold">
+                <span>💼</span>
+                <span>{isUrdu ? 'خریدار اکاؤنٹ' : 'Buyer Account'}</span>
+              </span>
+            )}
+          </div>
           <h2 className="text-lg sm:text-xl font-black text-slate-800 mt-1">
             {isUrdu
-              ? `خوش آمدید، ${data?.name || user?.name || ''}`
+              ? `خوش آمدید، ${data?.name || user?.name || (role === 'BUYER' ? 'خریدار' : '')}`
               : `Welcome back${data?.name || user?.name ? `, ${data?.name || user?.name}` : ''}`}
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {role === 'BUYER' && (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate('/wallet?topup=1')}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <HiOutlinePlusCircle className="text-base" />
+                <span>{isUrdu ? '+ بیلنس شامل کریں' : '+ Add Balance'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/marketplace')}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <HiOutlineShoppingBag className="text-base text-emerald-600" />
+                <span>{isUrdu ? 'مارکیٹ دیکھیں' : 'Browse Market'}</span>
+              </button>
+            </>
+          )}
           {role === 'ADMIN' && (
             <button
               type="button"
@@ -152,18 +182,38 @@ export default function RoleDashboardSection() {
         </>
       ) : data && role === 'BUYER' ? (
         <>
+          {Number(data.walletBalance || 0) <= 0 && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-amber-900">
+                <HiOutlineExclamationTriangle className="text-amber-600 text-lg shrink-0" />
+                <p className="text-xs font-semibold">
+                  {isUrdu
+                    ? 'آپ کا والیٹ بیلنس ₨ 0 ہے — فصلوں پر بولی لگانے کے لیے رقم شامل کریں۔'
+                    : 'Your wallet balance is ₨ 0 — add balance to place bids on crop listings.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/wallet?topup=1')}
+                className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+              >
+                {isUrdu ? 'ابھی رقم شامل کریں' : 'Add Money Now'}
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatCard
               icon={HiOutlineWallet}
               label={isUrdu ? 'والیٹ بیلنس' : 'Wallet Balance'}
               value={formatPKR(data.walletBalance)}
-              sub={`${isUrdu ? 'کل خرچ:' : 'Spent:'} ${formatPKR(data.totalSpent)}`}
+              sub={`${isUrdu ? 'کل خرچ:' : 'Total spent:'} ${formatPKR(data.totalSpent)}`}
               onClick={() => navigate('/wallet')}
               color="emerald"
             />
             <StatCard
               icon={HiOutlineTag}
-              label={isUrdu ? 'میری بولیاں' : 'Pending Bids'}
+              label={isUrdu ? 'میری زیر التواء بولیاں' : 'My Pending Bids'}
               value={String(data.pendingBids ?? 0)}
               sub={`${isUrdu ? 'منظور شدہ:' : 'Accepted:'} ${data.acceptedBids ?? 0}`}
               onClick={() => navigate('/marketplace?tab=my-bids')}
@@ -171,7 +221,7 @@ export default function RoleDashboardSection() {
             />
             <StatCard
               icon={HiOutlineShoppingBag}
-              label={isUrdu ? 'سودے (Deals)' : 'Pending Deals'}
+              label={isUrdu ? 'فعال سودے' : 'Active Deals'}
               value={String(data.pendingDeals ?? 0)}
               sub={`${isUrdu ? 'مکمل:' : 'Completed:'} ${data.completedDeals ?? 0}`}
               onClick={() => navigate('/marketplace?tab=deals')}
@@ -179,9 +229,9 @@ export default function RoleDashboardSection() {
             />
             <StatCard
               icon={HiOutlineBell}
-              label={isUrdu ? 'مارکیٹ پوسٹس' : 'Active Posts'}
+              label={isUrdu ? 'دستیاب فصلیں' : 'Open Crop Listings'}
               value={String(data.activeMarketplacePosts ?? 0)}
-              sub={`${isUrdu ? 'اطلاعات:' : 'Alerts:'} ${data.unreadNotifications ?? 0}`}
+              sub={`${isUrdu ? 'غیر پڑھی اطلاعات:' : 'Unread alerts:'} ${data.unreadNotifications ?? 0}`}
               onClick={() => navigate('/marketplace')}
               color="slate"
             />

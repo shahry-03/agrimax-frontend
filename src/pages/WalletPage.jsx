@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import toast from 'react-hot-toast';
 import {
@@ -23,7 +23,7 @@ import {
   HiOutlineExclamationTriangle,
   HiOutlinePlusCircle,
 } from 'react-icons/hi2';
-import { walletApi, devApi } from '../services/api';
+import { walletApi } from '../services/api';
 import useAppStore from '../store/useAppStore';
 
 // ── Format helpers ──
@@ -103,7 +103,7 @@ function isCreditTransaction(tx) {
 }
 
 // ── Transaction detail modal ──
-function TransactionModal({ transaction, onClose, isUrdu }) {
+function TransactionModal({ transaction, onClose, isUrdu, isBuyer = false }) {
   const [copied, setCopied] = useState(false);
 
   if (!transaction) return null;
@@ -156,7 +156,9 @@ function TransactionModal({ transaction, onClose, isUrdu }) {
           <DetailRow
             icon={<HiOutlineInformationCircle />}
             label={isUrdu ? 'تفصیل' : 'Description'}
-            value={transaction.description || (isCredit ? 'Crop payment received' : 'Payment transferred')}
+            value={transaction.description || (isCredit
+              ? (isBuyer ? 'Wallet deposit / refund' : 'Crop payment received')
+              : 'Payment transferred')}
           />
           <DetailRow
             icon={<HiOutlineCalendarDays />}
@@ -236,6 +238,7 @@ function DetailRow({ icon, label, value }) {
 
 export function WalletPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const { isAuthenticated, language, user } = useAppStore(
     useShallow((s) => ({
@@ -246,7 +249,7 @@ export function WalletPage() {
   );
 
   const isUrdu = language === 'ur';
-  const isBuyer = user?.role === 'BUYER';
+  const isBuyer = (user?.role || '').toUpperCase() === 'BUYER';
 
   // Data state
   const [wallet, setWallet] = useState(null);
@@ -260,12 +263,20 @@ export function WalletPage() {
   const [visibleCount, setVisibleCount] = useState(10);
   const [selectedTx, setSelectedTx] = useState(null);
 
-  // Top Up state (Dev)
+  // Top Up state
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('50000');
+  const [topUpMethod, setTopUpMethod] = useState('JAZZCASH');
   const [toppingUp, setToppingUp] = useState(false);
 
   const abortRef = useRef(null);
+
+  useEffect(() => {
+    if (searchParams.get('topup') === '1' && isAuthenticated) {
+      setShowTopUpModal(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams, isAuthenticated]);
 
   // ── Fetch with AbortController ──
   const fetchWallet = useCallback(async (isRefresh = false) => {
@@ -462,17 +473,24 @@ export function WalletPage() {
   const handleTopUpSubmit = useCallback(async (e) => {
     if (e?.preventDefault) e.preventDefault();
     const num = Number(topUpAmount);
-    if (!num || num <= 0) {
-      toast.error(isUrdu ? 'براہ کرم درست رقم درج کریں' : 'Please enter a valid amount');
+    if (!num || num < 100 || num > 5000000) {
+      toast.error(
+        isUrdu
+          ? 'رقم کم از کم 100 اور زیادہ سے زیادہ 5,000,000 روپے ہونی چاہیے'
+          : 'Please enter an amount between PKR 100 and PKR 5,000,000'
+      );
       return;
     }
     setToppingUp(true);
     try {
-      await devApi.topUpWallet(num);
+      const res = await walletApi.topUp({ amount: num, method: topUpMethod });
+      if (res?.data?.data) {
+        setWallet(res.data.data);
+      }
       toast.success(
         isUrdu
           ? `والیٹ میں ₨ ${num.toLocaleString('en-PK')} کامیابی سے شامل کر دیے گئے!`
-          : `Successfully topped up ₨ ${num.toLocaleString('en-PK')}!`,
+          : `Successfully added ₨ ${num.toLocaleString('en-PK')} via ${topUpMethod}!`,
         { icon: '💰' }
       );
       setShowTopUpModal(false);
@@ -487,7 +505,7 @@ export function WalletPage() {
     } finally {
       setToppingUp(false);
     }
-  }, [topUpAmount, isUrdu, language, fetchWallet]);
+  }, [topUpAmount, topUpMethod, isUrdu, language, fetchWallet]);
 
   // ── Not authenticated ──
   if (!isAuthenticated) {
@@ -546,16 +564,14 @@ export function WalletPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!import.meta.env.PROD && (
-              <button
-                type="button"
-                onClick={() => setShowTopUpModal(true)}
-                className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-md shadow-emerald-600/30"
-              >
-                <HiOutlinePlusCircle className="text-base" />
-                <span>{isUrdu ? 'ٹاپ اپ (Dev)' : 'Top Up (Dev)'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowTopUpModal(true)}
+              className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-md shadow-emerald-600/30"
+            >
+              <HiOutlinePlusCircle className="text-base" />
+              <span>{isUrdu ? 'رقم شامل کریں' : 'Add Money'}</span>
+            </button>
             <button
               type="button"
               onClick={handleExportCSV}
@@ -623,16 +639,14 @@ export function WalletPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'false' && (
-                <button
-                  type="button"
-                  onClick={() => setShowTopUpModal(true)}
-                  className="px-4 py-2.5 bg-emerald-900/40 hover:bg-emerald-900/60 backdrop-blur-sm border border-emerald-300/40 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer active:scale-95 text-white"
-                >
-                  <HiOutlinePlusCircle className="text-base" />
-                  <span>{isUrdu ? 'بیلنس شامل کریں (Dev)' : 'Add Funds (Dev)'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowTopUpModal(true)}
+                className="px-4 py-2.5 bg-white text-emerald-800 hover:bg-emerald-50 rounded-xl text-xs font-extrabold transition-all flex items-center gap-2 cursor-pointer active:scale-95 shadow-sm"
+              >
+                <HiOutlinePlusCircle className="text-base" />
+                <span>{isUrdu ? 'بیلنس شامل کریں' : 'Add Funds'}</span>
+              </button>
               <button
                 type="button"
                 onClick={handleAskVoice}
@@ -653,8 +667,8 @@ export function WalletPage() {
         <div className="grid grid-cols-1 gap-3">
           <StatMini
             icon={HiOutlineArrowTrendingUp}
-            labelEn="Total Income"
-            labelUr="کل آمد"
+            labelEn={isBuyer ? 'Total Deposited' : 'Total Income'}
+            labelUr={isBuyer ? 'کل جمع شدہ' : 'کل آمد'}
             value={formatPKR(stats.income)}
             color="emerald"
             loading={loading}
@@ -662,8 +676,8 @@ export function WalletPage() {
           />
           <StatMini
             icon={HiOutlineArrowTrendingDown}
-            labelEn="Total Expense"
-            labelUr="کل اخراج"
+            labelEn={isBuyer ? 'Spent & Escrow' : 'Total Expense'}
+            labelUr={isBuyer ? 'خرچ اور ایسکرو' : 'کل اخراج'}
             value={formatPKR(stats.expense)}
             color="rose"
             loading={loading}
@@ -766,11 +780,25 @@ export function WalletPage() {
               <h3 className="text-base font-bold text-slate-800 mb-1">
                 {isUrdu ? 'ابھی تک کوئی لین دین نہیں' : 'No transactions yet'}
               </h3>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                {isUrdu
-                  ? 'جب آپ اپنی فصل بیچیں گے تو ادائیگی یہاں ظاہر ہوگی۔'
-                  : 'When you sell your crop, payments will appear here.'}
+              <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed mb-4">
+                {isBuyer
+                  ? (isUrdu
+                      ? 'اپنے والیٹ میں رقم شامل کریں یا فصلوں پر بولی لگائیں — آپ کے ڈپازٹ اور ایسکرو ادائیگیاں یہاں ظاہر ہوں گی۔'
+                      : 'Add funds to your wallet or place bids on crop listings — your deposits and escrow payments will appear here.')
+                  : (isUrdu
+                      ? 'جب آپ اپنی فصل بیچیں گے تو ادائیگی یہاں ظاہر ہوگی۔'
+                      : 'When you sell your crop, payments will appear here.')}
               </p>
+              {isBuyer && (
+                <button
+                  type="button"
+                  onClick={() => setShowTopUpModal(true)}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <HiOutlinePlusCircle className="text-base" />
+                  <span>{isUrdu ? 'ابھی رقم شامل کریں' : 'Add Money Now'}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -834,7 +862,9 @@ export function WalletPage() {
                               <div className="min-w-0 flex-1">
                                 <p className="font-bold text-slate-800 text-sm truncate group-hover:text-emerald-700 transition-colors">
                                   {tx.description || (isCredit
-                                    ? (isUrdu ? 'فصل کی رقم وصولی' : 'Crop payment received')
+                                    ? (isBuyer
+                                        ? (isUrdu ? 'والیٹ ڈپازٹ / واپسی' : 'Wallet deposit / refund')
+                                        : (isUrdu ? 'فصل کی رقم وصولی' : 'Crop payment received'))
                                     : (isUrdu ? 'رقم کی منتقلی' : 'Payment transferred'))}
                                 </p>
                                 <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -901,9 +931,10 @@ export function WalletPage() {
         transaction={selectedTx}
         onClose={() => setSelectedTx(null)}
         isUrdu={isUrdu}
+        isBuyer={isBuyer}
       />
 
-      {/* ═══════════════ TOP UP MODAL (Dev) ═══════════════ */}
+      {/* ═══════════════ TOP UP MODAL ═══════════════ */}
       {showTopUpModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 animate-fade-in">
           <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" onClick={() => setShowTopUpModal(false)} />
@@ -922,13 +953,42 @@ export function WalletPage() {
             </div>
 
             <h3 className="text-lg font-black text-slate-800 text-center mb-1">
-              {isUrdu ? 'والیٹ ٹاپ اپ (Dev)' : 'Top Up Wallet (Dev)'}
+              {isUrdu ? 'والیٹ میں رقم شامل کریں' : 'Add Money to Wallet'}
             </h3>
             <p className="text-xs text-slate-500 text-center mb-5 font-medium">
-              {isUrdu ? 'ٹیسٹنگ اور ایسکرو کے لیے فوری طور پر بیلنس شامل کریں' : 'Instant balance recharge for testing bids & escrow deals'}
+              {isUrdu
+                ? 'بولی لگانے اور ایسکرو سودوں کے لیے فوری طور پر والیٹ میں رقم شامل کریں'
+                : 'Add PKR balance via JazzCash, EasyPaisa, Raast, or Bank Transfer to place bids & fund escrow deals'}
             </p>
 
             <form onSubmit={handleTopUpSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  {isUrdu ? 'ادائیگی کا طریقہ' : 'Payment Method'}
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'JAZZCASH', label: 'JazzCash' },
+                    { id: 'EASYPAISA', label: 'EasyPaisa' },
+                    { id: 'RAAST', label: 'Raast IBAN' },
+                    { id: 'BANK_TRANSFER', label: 'Bank' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setTopUpMethod(m.id)}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                        topUpMethod === m.id
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                          : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   {isUrdu ? 'رقم درج کریں (PKR)' : 'Amount (PKR)'}
@@ -936,6 +996,7 @@ export function WalletPage() {
                 <input
                   type="number"
                   min="100"
+                  max="5000000"
                   step="100"
                   value={topUpAmount}
                   onChange={(e) => setTopUpAmount(e.target.value)}
@@ -945,13 +1006,13 @@ export function WalletPage() {
               </div>
 
               {/* Quick Presets */}
-              <div className="grid grid-cols-3 gap-2">
-                {[10000, 50000, 100000].map((amt) => (
+              <div className="grid grid-cols-4 gap-2">
+                {[5000, 10000, 50000, 100000].map((amt) => (
                   <button
                     key={amt}
                     type="button"
                     onClick={() => setTopUpAmount(String(amt))}
-                    className={`py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    className={`py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
                       Number(topUpAmount) === amt
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                         : 'bg-slate-50 hover:bg-emerald-50 text-slate-700 border-slate-200'

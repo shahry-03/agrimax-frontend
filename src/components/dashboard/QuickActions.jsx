@@ -5,59 +5,101 @@ import {
   HiSparkles,
   HiShoppingCart,
   HiChevronRight,
+  HiWallet,
+  HiTag,
 } from 'react-icons/hi2';
 import useAppStore from '../../store/useAppStore';
 
 export default function QuickActions({ onActionQuery }) {
   const navigate = useNavigate();
-  const { language } = useAppStore();
+  const { language, user } = useAppStore();
+  const isBuyer = (user?.role || '').toUpperCase() === 'BUYER';
 
-  const ACTIONS = [
-    {
-      id: 'market-prices',
-      titleEn: 'Market Prices',
-      titleUr: 'منڈی کے ریٹس',
-      descEn: 'Live daily mandi rates',
-      descUr: 'تازہ ترین منڈی کی قیمتیں',
-      icon: HiChartBar,
-      onClick: () => navigate('/prices'),
-    },
-    {
-      id: 'weather-update',
-      titleEn: 'Weather Update',
-      titleUr: 'موسم کا حال',
-      descEn: 'Local farming forecast',
-      descUr: 'مقامی موسم کی پیشگوئی',
-      icon: HiSun,
-      onClick: () => {
-        if (onActionQuery) {
-          onActionQuery(language === 'ur' ? 'آج موسم کا کیا حال ہے؟' : "What's the weather forecast today?");
-        }
-      },
-    },
-    {
-      id: 'crop-guidance',
-      titleEn: 'Crop Guidance',
-      titleUr: 'فصل کی رہنمائی',
-      descEn: 'Disease & fertilizer tips',
-      descUr: 'بیماری اور کھاد کا مشورہ',
-      icon: HiSparkles,
-      onClick: () => {
-        if (onActionQuery) {
-          onActionQuery(language === 'ur' ? 'میری فصل کے لیے زرعی مشورہ دیں' : 'Give me expert crop and fertilizer advice');
-        }
-      },
-    },
-    {
-      id: 'find-buyers',
-      titleEn: 'Find Buyers',
-      titleUr: 'خریدار تلاش کریں',
-      descEn: 'Sell produce directly',
-      descUr: 'بغیر آڑھتی کے فصل بیچیں',
-      icon: HiShoppingCart,
-      onClick: () => navigate('/marketplace'),
-    },
-  ];
+  const ACTIONS = isBuyer
+    ? [
+        {
+          id: 'browse-bid',
+          titleEn: 'Browse & Bid',
+          titleUr: 'فصلیں اور بولیاں',
+          descEn: 'Bid directly on fresh listings',
+          descUr: 'تازہ فصلوں پر براہ راست بولی لگائیں',
+          icon: HiShoppingCart,
+          onClick: () => navigate('/marketplace'),
+        },
+        {
+          id: 'add-wallet',
+          titleEn: 'Add Wallet Balance',
+          titleUr: 'والیٹ بیلنس شامل کریں',
+          descEn: 'Top up PKR to place bids',
+          descUr: 'بولی لگانے کے لیے رقم شامل کریں',
+          icon: HiWallet,
+          onClick: () => navigate('/wallet?topup=1'),
+        },
+        {
+          id: 'my-bids-deals',
+          titleEn: 'My Bids & Deals',
+          titleUr: 'میری بولیاں اور سودے',
+          descEn: 'Track bids & escrow deliveries',
+          descUr: 'بولیاں اور ایسکرو ڈلیوری دیکھیں',
+          icon: HiTag,
+          onClick: () => navigate('/marketplace?tab=my-bids'),
+        },
+        {
+          id: 'market-prices',
+          titleEn: 'Live Mandi Rates',
+          titleUr: 'منڈی کے ریٹس',
+          descEn: 'Check daily market prices',
+          descUr: 'تازہ ترین منڈی کی قیمتیں',
+          icon: HiChartBar,
+          onClick: () => navigate('/prices'),
+        },
+      ]
+    : [
+        {
+          id: 'market-prices',
+          titleEn: 'Market Prices',
+          titleUr: 'منڈی کے ریٹس',
+          descEn: 'Live daily mandi rates',
+          descUr: 'تازہ ترین منڈی کی قیمتیں',
+          icon: HiChartBar,
+          onClick: () => navigate('/prices'),
+        },
+        {
+          id: 'weather-update',
+          titleEn: 'Weather Update',
+          titleUr: 'موسم کا حال',
+          descEn: 'Local farming forecast',
+          descUr: 'مقامی موسم کی پیشگوئی',
+          icon: HiSun,
+          onClick: () => {
+            if (onActionQuery) {
+              onActionQuery(language === 'ur' ? 'آج موسم کا کیا حال ہے؟' : "What's the weather forecast today?");
+            }
+          },
+        },
+        {
+          id: 'crop-guidance',
+          titleEn: 'Crop Guidance',
+          titleUr: 'فصل کی رہنمائی',
+          descEn: 'Disease & fertilizer tips',
+          descUr: 'بیماری اور کھاد کا مشورہ',
+          icon: HiSparkles,
+          onClick: () => {
+            if (onActionQuery) {
+              onActionQuery(language === 'ur' ? 'میری فصل کے لیے زرعی مشورہ دیں' : 'Give me expert crop and fertilizer advice');
+            }
+          },
+        },
+        {
+          id: 'find-buyers',
+          titleEn: 'Find Buyers',
+          titleUr: 'خریدار تلاش کریں',
+          descEn: 'Sell produce directly',
+          descUr: 'بغیر آڑھتی کے فصل بیچیں',
+          icon: HiShoppingCart,
+          onClick: () => navigate('/marketplace'),
+        },
+      ];
 
   return (
     <div className="space-y-4">

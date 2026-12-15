@@ -3,7 +3,9 @@ import useAppStore from '../../store/useAppStore';
 
 export default function FarmerGrowthCard() {
   const navigate = useNavigate();
-  const { language } = useAppStore();
+  const { language, user } = useAppStore();
+  const isBuyer = (user?.role || '').toUpperCase() === 'BUYER';
+  const isUrdu = language === 'ur';
 
   return (
     <div className="bg-gradient-to-br from-[#F2FAF5] to-[#E8F5E9] border border-[#D1E8D5] rounded-3xl p-5 sm:p-6 relative overflow-hidden shadow-sm group hover:shadow-md transition-shadow duration-300">
@@ -17,21 +19,31 @@ export default function FarmerGrowthCard() {
         </div>
 
         <h4 className="text-base font-bold text-[#102A43] leading-snug group-hover:text-[#056B3B] transition-colors">
-          {language === 'ur' ? 'حقیقی کسان، حقیقی ترقی' : 'Real Farmers. Real Growth.'}
+          {isBuyer
+            ? (isUrdu ? 'تصدیق شدہ سپلائی، محفوظ ایسکرو' : 'Verified Supply. Escrow Protected.')
+            : (isUrdu ? 'حقیقی کسان، حقیقی ترقی' : 'Real Farmers. Real Growth.')}
         </h4>
 
         <p className="text-xs text-[#486581] mt-1.5 mb-4 leading-relaxed font-medium">
-          {language === 'ur'
-            ? 'ایگری میکس آپ کو مناسب ریٹس اور براہ راست خریداروں تک رسائی فراہم کرتا ہے۔'
-            : 'Agrimax helps you get fair prices and better opportunities.'}
+          {isBuyer
+            ? (isUrdu
+                ? 'براہ راست فصلوں پر بولی لگائیں۔ ڈلیوری OTP کی تصدیق تک آپ کی رقم ایسکرو میں محفوظ رہتی ہے۔'
+                : 'Place competitive bids directly on farm listings. Your wallet funds stay protected in escrow until delivery OTP verification.')
+            : (isUrdu
+                ? 'ایگری میکس آپ کو مناسب ریٹس اور براہ راست خریداروں تک رسائی فراہم کرتا ہے۔'
+                : 'Agrimax helps you get fair prices and better opportunities.')}
         </p>
 
         <button
           type="button"
-          onClick={() => navigate('/marketplace')}
+          onClick={() => navigate(isBuyer ? '/wallet?topup=1' : '/marketplace')}
           className="px-4 py-2 bg-[#056B3B] hover:bg-[#078747] text-white text-xs font-bold rounded-xl shadow-sm hover:shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95"
         >
-          <span>{language === 'ur' ? 'مزید جانیں' : 'Learn More'}</span>
+          <span>
+            {isBuyer
+              ? (isUrdu ? 'رقم شامل کریں اور بولی لگائیں' : 'Add Funds & Bid')
+              : (isUrdu ? 'مزید جانیں' : 'Learn More')}
+          </span>
           <span className="group-hover:translate-x-1 transition-transform">→</span>
         </button>
       </div>

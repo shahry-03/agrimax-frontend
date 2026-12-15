@@ -1130,13 +1130,13 @@ export function MarketplacePage() {
                 <span>
                   {isUrdu ? 'آپ کا والیٹ بیلنس:' : 'Wallet Balance:'} <strong>{formatPKR(buyerBalance)}</strong>
                 </span>
-                {Number(bidPrice) > buyerBalance && (
+                {(buyerBalance <= 0 || Number(bidPrice) > buyerBalance) && (
                   <button
                     type="button"
-                    onClick={() => { setBiddingPost(null); navigate('/wallet'); }}
+                    onClick={() => { setBiddingPost(null); navigate('/wallet?topup=1'); }}
                     className="font-bold text-emerald-700 hover:underline cursor-pointer shrink-0"
                   >
-                    {isUrdu ? 'ریچارج کریں' : 'Top up →'}
+                    {isUrdu ? 'رقم شامل کریں →' : 'Top up →'}
                   </button>
                 )}
               </div>

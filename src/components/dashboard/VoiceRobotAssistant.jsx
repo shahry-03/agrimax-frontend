@@ -279,8 +279,9 @@ function AgriBotMascot({ state = 'idle', duration = 0, isUrdu = true }) {
  * Replaces text chat history on the AgriMax dashboard for low-literacy farmers.
  */
 export default function VoiceRobotAssistant() {
-  const { language } = useAppStore();
+  const { language, user } = useAppStore();
   const isUrdu = language === 'ur';
+  const isBuyer = (user?.role || '').toUpperCase() === 'BUYER';
 
   // State from chat store
   const {
@@ -390,7 +391,21 @@ export default function VoiceRobotAssistant() {
     await processCommand(queryText);
   };
 
-  const PROMPTS = isUrdu
+  const PROMPTS = isBuyer
+    ? isUrdu
+      ? [
+          { label: 'گندم کی قیمت', query: 'آج گندم کی قیمت کیا ہے؟', icon: '🌾' },
+          { label: 'میرا والیٹ', query: 'میرا والیٹ بیلنس دکھاؤ', icon: '👛' },
+          { label: 'میری بولیاں', query: 'میری بولیاں دکھاؤ', icon: '🏷️' },
+          { label: 'مارکیٹ کھولو', query: 'مارکیٹ کھولو', icon: '🛒' },
+        ]
+      : [
+          { label: 'Wheat Price', query: "What is today's wheat price?", icon: '🌾' },
+          { label: 'My Wallet', query: 'Show my wallet balance', icon: '👛' },
+          { label: 'My Bids', query: 'Show my bids', icon: '🏷️' },
+          { label: 'Open Market', query: 'Open marketplace', icon: '🛒' },
+        ]
+    : isUrdu
     ? [
         { label: 'گندم کی قیمت', query: 'آج گندم کی قیمت کیا ہے؟', icon: '🌾' },
         { label: 'موسم کا حال', query: 'آج موسم کا کیا حال ہے؟', icon: '🌦️' },
@@ -430,7 +445,9 @@ export default function VoiceRobotAssistant() {
               {isUrdu ? 'ایگری میکس صوتی معاون' : 'AgriMax Voice Assistant'}
             </h2>
             <p className="text-[11px] text-[#64748B]">
-              {isUrdu ? 'صرف آواز کے ذریعے سوال پوچھیں اور جواب سنیں' : 'Ask questions and listen to spoken advice'}
+              {isBuyer
+                ? (isUrdu ? 'منڈی کی قیمتیں، خریدار والیٹ، یا اپنی بولیوں اور سودوں کے بارے میں بول کر معلوم کریں' : 'Ask about mandi prices, your buyer wallet, or your bids & deals')
+                : (isUrdu ? 'صرف آواز کے ذریعے سوال پوچھیں اور جواب سنیں' : 'Ask questions and listen to spoken advice')}
             </p>
           </div>
         </div>
@@ -635,9 +652,13 @@ export default function VoiceRobotAssistant() {
           /* Welcoming Prompt for First-Time or Empty State */
           <div className="text-center py-2 text-xs sm:text-sm text-[#64748B]">
             <p>
-              {isUrdu
-                ? 'فصل کی قیمت، کھاد کا مشورہ یا موسم کا حال معلوم کرنے کے لیے مائیک دبا کر بولیں'
-                : 'Tap the microphone to ask about crop prices, fertilizer advice, or weather updates'}
+              {isBuyer
+                ? (isUrdu
+                    ? 'منڈی ریٹس، والیٹ بیلنس، یا اپنی بولیوں کا حال جاننے کے لیے مائیک دبا کر بولیں'
+                    : 'Tap the microphone to check mandi prices, view your wallet balance, or track your bids')
+                : (isUrdu
+                    ? 'فصل کی قیمت، کھاد کا مشورہ یا موسم کا حال معلوم کرنے کے لیے مائیک دبا کر بولیں'
+                    : 'Tap the microphone to ask about crop prices, fertilizer advice, or weather updates')}
             </p>
           </div>
         )}
