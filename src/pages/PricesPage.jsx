@@ -57,26 +57,41 @@ const SORT_OPTIONS = [
   { id: 'range', en: 'Biggest Range', ur: 'سب سے بڑی رینج' },
 ];
 
+// Source display labels
+const SOURCE_LABELS = {
+  WFP_PAKISTAN: { en: 'UN WFP Pakistan', ur: 'WFP پاکستان' },
+  CBOT_LIVE_FX: { en: 'CBOT · Live FX', ur: 'CBOT لائیو FX' },
+  ICE_LIVE_FX: { en: 'ICE · Live FX', ur: 'ICE لائیو FX' },
+  LAHORE_SABZI_MANDI: { en: 'Lahore Sabzi Mandi', ur: 'لاہور سبزی منڈی' },
+};
+
+const formatSourceLabel = (source, isUrdu) => {
+  if (!source || source === 'MANUAL') return null;
+  const entry = SOURCE_LABELS[source];
+  if (entry) return isUrdu ? entry.ur : entry.en;
+  return source.replace(/_/g, ' ');
+};
+
 // Format PKR
 const formatPKR = (amount) => {
   const num = Number(amount);
   return isNaN(num) ? '—' : `₨ ${num.toLocaleString('en-PK')}`;
 };
 
-// Compute trend from min/max (mock — replace with real prev-day data)
-const computeTrend = (price) => {
-  if (!price || price.minPrice === undefined || price.maxPrice === undefined) {
-    return { direction: 'flat', percent: 0 };
+// Parse real percentage change from backend (never fabricates trends)
+const parseTrend = (price) => {
+  if (!price || price.changePercent === null || price.changePercent === undefined) {
+    return { direction: 'flat', percent: '0.0', hasChange: false };
   }
-  const min = Number(price.minPrice);
-  const max = Number(price.maxPrice);
-  const avg = Number(price.avgPrice || (min + max) / 2);
-  if (!max || !min) return { direction: 'flat', percent: 0 };
-  // Mock: position of avg within range → higher avg = up trend indicator
-  const positionInRange = (avg - min) / (max - min);
-  if (positionInRange > 0.6) return { direction: 'up', percent: ((avg - min) / min * 100).toFixed(1) };
-  if (positionInRange < 0.4) return { direction: 'down', percent: ((min - avg) / max * 100).toFixed(1) };
-  return { direction: 'flat', percent: 0 };
+  const pct = Number(price.changePercent);
+  if (!Number.isFinite(pct) || pct === 0) {
+    return { direction: 'flat', percent: '0.0', hasChange: true };
+  }
+  return {
+    direction: pct > 0 ? 'up' : 'down',
+    percent: Math.abs(pct).toFixed(1),
+    hasChange: true,
+  };
 };
 
 // Format last-updated time
@@ -125,7 +140,7 @@ export default function PricesPage() {
 
   const abortRef = useRef(null);
 
-  // ── Fetch crops + prices (parallel, abortable) ──
+  // ── Fetch crops + live prices ──
   const fetchPrices = useCallback(async (isRefresh = false) => {
     if (abortRef.current) abortRef.current.abort();
     abortRef.current = new AbortController();
@@ -136,38 +151,48 @@ export default function PricesPage() {
     setError(null);
 
     try {
-      const { data } = await catalogApi.listCrops({ signal });
+      const cropsPromise = catalogApi.listCrops({ signal });
+      const pricesPromise = isRefresh
+        ? catalogApi.refreshPrices({ signal })
+        : catalogApi.listPrices({ signal });
+
+      const [{ data: cropsRes }, { data: pricesRes }] = await Promise.all([
+        cropsPromise,
+        pricesPromise,
+      ]);
       if (signal.aborted) return;
 
-      const cropList = data?.data || [];
+      const cropList = cropsRes?.data || [];
       setCrops(cropList);
 
-      // Fetch all prices in parallel
+      const priceRows = isRefresh
+        ? pricesRes?.data?.prices || []
+        : pricesRes?.data || [];
+
       const priceMap = {};
-      await Promise.allSettled(
-        cropList.map(async (crop) => {
-          try {
-            const { data: priceData } = await catalogApi.getCropPrice(crop.id, { signal });
-            if (priceData?.data && !signal.aborted) {
-              priceMap[crop.id] = priceData.data;
-            }
-          } catch (e) {
-            if (e?.name !== 'AbortError') {
-              console.warn(`[Prices] Failed to load price for ${crop.nameEn}:`, e?.message);
-            }
+      let latestFetchedMs = null;
+      priceRows.forEach((p) => {
+        if (p?.crop?.id) {
+          priceMap[p.crop.id] = p;
+        }
+        if (p?.fetchedAt) {
+          const ms = Date.parse(p.fetchedAt);
+          if (Number.isFinite(ms) && (latestFetchedMs === null || ms > latestFetchedMs)) {
+            latestFetchedMs = ms;
           }
-        })
-      );
+        }
+      });
 
       if (!signal.aborted) {
         setPrices(priceMap);
-        setLastUpdated(Date.now());
+        setLastUpdated(latestFetchedMs || Date.now());
       }
     } catch (err) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       setError(
-        isUrdu ? 'قیمتوں کا ڈیٹا لوڈ نہیں ہو سکا۔ دوبارہ کوشش کریں۔' : 'Failed to load crop prices. Please try again.'
+        isUrdu ? 'قیمتوں کا ڈیٹا لوڈ نہیں ہو سکا۔ دوبارہ کوشش کریں۔' : 'Failed to load live crop prices. Please try again.'
       );
+      if (isRefresh) throw err;
     } finally {
       if (!signal.aborted) {
         setLoading(false);
@@ -372,8 +397,11 @@ export default function PricesPage() {
                   {isUrdu ? `${focusedCrop.nameUr} (${focusedCrop.nameEn})` : `${focusedCrop.nameEn}${focusedCrop.nameUr ? ` · ${focusedCrop.nameUr}` : ''}`}
                 </h2>
                 <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  {focusedCrop.unit || 'per 40 kg'}
+                  {focusedCrop.unit || 'per kg'}
                   {focusedPrice?.priceDate ? ` • ${focusedPrice.priceDate}` : ''}
+                  {formatSourceLabel(focusedPrice?.source, isUrdu)
+                    ? ` • ${formatSourceLabel(focusedPrice?.source, isUrdu)}`
+                    : ''}
                 </p>
               </div>
             </div>
@@ -581,7 +609,8 @@ export default function PricesPage() {
             const price = prices[crop.id];
             const meta = CROP_META[crop.nameEn] || { emoji: '🌱', category: 'other' };
             const isFavorite = favorites.includes(crop.id);
-            const trend = computeTrend(price);
+            const trend = parseTrend(price);
+            const sourceLabel = formatSourceLabel(price?.source, isUrdu);
             const hasPrice = !!price;
             const isUp = trend.direction === 'up';
             const isDown = trend.direction === 'down';
@@ -660,26 +689,43 @@ export default function PricesPage() {
                           {formatPKR(price.avgPrice)}
                         </p>
                       </div>
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                        isUp ? 'bg-emerald-500/15 text-emerald-600'
-                        : isDown ? 'bg-rose-500/15 text-rose-600'
-                        : 'bg-slate-200 text-slate-500'
-                      }`}>
-                        {isUp ? <HiOutlineArrowTrendingUp className="text-lg" />
-                        : isDown ? <HiOutlineArrowTrendingDown className="text-lg" />
-                        : <HiOutlineMinus className="text-lg" />}
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          isUp ? 'bg-emerald-500/15 text-emerald-600'
+                          : isDown ? 'bg-rose-500/15 text-rose-600'
+                          : 'bg-slate-200 text-slate-500'
+                        }`}>
+                          {isUp ? <HiOutlineArrowTrendingUp className="text-lg" />
+                          : isDown ? <HiOutlineArrowTrendingDown className="text-lg" />
+                          : <HiOutlineMinus className="text-lg" />}
+                        </div>
+                        {trend.hasChange && (
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                            isUp ? 'bg-emerald-100 text-emerald-700'
+                            : isDown ? 'bg-rose-100 text-rose-700'
+                            : 'bg-slate-200/80 text-slate-600'
+                          }`}>
+                            {isUp ? `+${trend.percent}%` : isDown ? `-${trend.percent}%` : '0.0%'}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-[10px] mt-2 pt-2 border-t border-current/10">
-                      <span className="font-semibold text-slate-500">
+                    <div className="flex items-center justify-between gap-2 text-[10px] mt-2 pt-2 border-t border-current/10">
+                      <span className="font-semibold text-slate-500 truncate">
                         {isUrdu ? 'رینج:' : 'Range:'} {formatPKR(price.minPrice)} – {formatPKR(price.maxPrice)}
                       </span>
                       {price.marketName && (
-                        <span className="font-medium text-slate-400 truncate max-w-[100px]" title={price.marketName}>
+                        <span className="font-medium text-slate-400 truncate max-w-[120px]" title={price.marketName}>
                           📍 {price.marketName}
                         </span>
                       )}
                     </div>
+                    {(sourceLabel || price.priceDate) && (
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400 mt-1">
+                        <span className="font-semibold text-emerald-700/80 truncate">{sourceLabel || ''}</span>
+                        {price.priceDate && <span className="font-mono shrink-0">{price.priceDate}</span>}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="rounded-xl p-4 mb-3 bg-slate-50 border border-dashed border-slate-300 text-center">

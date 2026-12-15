@@ -120,29 +120,6 @@ const createInitialChat = () => {
       intent: 'GREETING',
       timestamp: now - 60000,
     },
-    {
-      id: 'user-demo-1',
-      sender: 'user',
-      text: 'What is the price of rice today?',
-      timestamp: now - 45000,
-    },
-    {
-      id: 'assistant-demo-1',
-      sender: 'assistant',
-      messageEn: 'Here is the latest rice price from Lahore Mandi:',
-      messageUr: 'لاہور منڈی سے چاول کی تازہ ترین قیمت یہ ہے:',
-      intent: 'GET_CROP_PRICE',
-      timestamp: now - 30000,
-      result: {
-        cropName: 'Rice',
-        marketName: 'Lahore Mandi',
-        currentPrice: '3,850.00',
-        avgPrice: '3,850.00',
-        minPrice: '3,500.00',
-        maxPrice: '4,200.00',
-        source: 'Lahore Mandi (Live Market Data)',
-      },
-    },
   ];
 };
 

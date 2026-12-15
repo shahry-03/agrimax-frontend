@@ -465,6 +465,8 @@ export const voiceApi = {
 
 export const catalogApi = {
   listCrops: (config = {}) => api.get('/crops/public/list', config),
+  listPrices: (config = {}) => api.get('/crops/public/prices', config),
+  refreshPrices: (config = {}) => api.post('/crops/public/refresh-prices', {}, config),
   getCropPrice: (cropId, config = {}) =>
     api.get(`/crops/public/${cropId}/price`, config),
   getCropDetails: (cropId, config = {}) =>
