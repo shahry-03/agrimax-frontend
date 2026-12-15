@@ -6,6 +6,7 @@ import { voiceApi } from './api';
 const MAX_AUDIO_SIZE_MB = 10;
 const MAX_AUDIO_SIZE_BYTES = MAX_AUDIO_SIZE_MB * 1024 * 1024;
 const MAX_TEXT_LENGTH = 1000;
+const VOICE_REQUEST_TIMEOUT = 60000;
 const VALID_LANGUAGE_HINTS = new Set(['ur', 'en', 'sd', 'pa', 'ps']);
 
 // ══════════════════════════════════════════════════════
@@ -33,6 +34,8 @@ function isAbortError(error) {
 
 function isTimeoutError(error) {
   return (
+    error?.status === 504 ||
+    error?.code === 'TIMEOUT' ||
     error?.code === 'ECONNABORTED' ||
     error?.name === 'TimeoutError' ||
     error?.message?.toLowerCase().includes('timeout')
@@ -92,7 +95,7 @@ const ABORTED_RESULT = {
 
 const TIMEOUT_RESULT = {
   success: false,
-  messageEn: 'Voice request timed out (30s). Please try again.',
+  messageEn: 'Voice request timed out. Please try again.',
   messageUr: 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔',
   data: null,
   intent: null,
@@ -102,6 +105,19 @@ const TIMEOUT_RESULT = {
   error: 'TIMEOUT',
   isTimeout: true,
 };
+
+function buildTimeoutResult(error, requestId) {
+  return {
+    ...TIMEOUT_RESULT,
+    ...(error?.friendlyMessage?.en
+      ? {
+          messageEn: error.friendlyMessage.en,
+          messageUr: error.friendlyMessage.ur || TIMEOUT_RESULT.messageUr,
+        }
+      : {}),
+    requestId,
+  };
+}
 
 /**
  * Normalize a successful/parsed backend response
@@ -252,7 +268,7 @@ export const voiceService = {
       // ⚠️ Single call — NO RETRY (non-idempotent POST)
       const response = await voiceApi.sendAudio(formData, {
         signal,
-        timeout: 30000, // ⚡ 30 seconds (avoids 5-15s premature client disconnect)
+        timeout: VOICE_REQUEST_TIMEOUT,
         onUploadProgress: onProgress
           ? (evt) => {
               // ✅ Safe: callback errors won't break the upload
@@ -271,7 +287,7 @@ export const voiceService = {
 
       return { ...normalizeResponse(response.data), requestId };
     } catch (error) {
-      if (isTimeoutError(error)) return { ...TIMEOUT_RESULT, requestId };
+      if (isTimeoutError(error)) return buildTimeoutResult(error, requestId);
       if (isAbortError(error)) return ABORTED_RESULT;
 
       if (import.meta.env.DEV) {
@@ -344,7 +360,7 @@ export const voiceService = {
       // ⚠️ Single call — NO RETRY (non-idempotent POST)
       const response = await voiceApi.sendCommand(cleanTranscript, sessionId, context, {
         signal,
-        timeout: 30000, // ⚡ 30 seconds for LLM + TTS pipeline
+        timeout: VOICE_REQUEST_TIMEOUT,
       });
 
       const normalized = normalizeResponse(response.data);
@@ -354,7 +370,7 @@ export const voiceService = {
         transcript: normalized.transcript || cleanTranscript,
       };
     } catch (error) {
-      if (isTimeoutError(error)) return { ...TIMEOUT_RESULT, requestId };
+      if (isTimeoutError(error)) return buildTimeoutResult(error, requestId);
       if (isAbortError(error)) return ABORTED_RESULT;
 
       if (import.meta.env.DEV) {

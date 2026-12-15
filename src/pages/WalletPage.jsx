@@ -623,7 +623,7 @@ export function WalletPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!import.meta.env.PROD && (
+              {!import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'false' && (
                 <button
                   type="button"
                   onClick={() => setShowTopUpModal(true)}

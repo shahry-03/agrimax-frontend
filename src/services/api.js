@@ -3,13 +3,14 @@ import axios from 'axios';
 // ══════════════════════════════════════════════════════
 // Constants
 // ══════════════════════════════════════════════════════
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
+const RAW_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const BASE_URL = RAW_BASE_URL || (import.meta.env.DEV ? '' : 'http://localhost:8080');
 const API_PREFIX = '/api/v1';
 const FULL_API_URL = `${BASE_URL}${API_PREFIX}`; // Single source of truth
 const IS_DEV = import.meta.env.DEV;
 
 const DEFAULT_TIMEOUT = 30000;
-const VOICE_TIMEOUT = 30000; // ⚡ 30s for STT + LLM + TTS pipeline to avoid Broken pipe
+const VOICE_TIMEOUT = 60000; // Matches backend Whisper 30s + LLM 25s + Caddy 60s response_header_timeout
 const UPLOAD_TIMEOUT = 60000;
 const MAX_RETRIES = 2;
 const RETRY_DELAY = 800;
@@ -133,7 +134,14 @@ export function normalizeError(error) {
   } else if (status === 401) code = ErrorCode.UNAUTHORIZED;
   else if (status === 403) code = ErrorCode.FORBIDDEN;
   else if (status === 404) code = ErrorCode.NOT_FOUND;
-  else if (status === 429) code = ErrorCode.RATE_LIMIT;
+  else if (status === 429) {
+    code = ErrorCode.RATE_LIMIT;
+    const retryAfterRaw = error.response?.headers?.['retry-after'];
+    const parsedRetry = retryAfterRaw != null ? parseInt(retryAfterRaw, 10) : NaN;
+    if (!Number.isNaN(parsedRetry) && parsedRetry > 0) {
+      error.retryAfter = parsedRetry;
+    }
+  } else if (status === 504) code = ErrorCode.TIMEOUT;
   else if (status >= 400 && status < 500) code = ErrorCode.VALIDATION;
   else if (status >= 500) code = ErrorCode.SERVER;
   else code = ErrorCode.UNKNOWN;
@@ -161,6 +169,20 @@ export function normalizeError(error) {
   };
 
   return error;
+}
+
+export function extractPagination(response) {
+  const headers = response?.headers || {};
+  const toInt = (val) => {
+    const parsed = parseInt(val, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+  };
+  return {
+    totalCount: toInt(headers['x-total-count']),
+    totalPages: toInt(headers['x-total-pages']),
+    page: toInt(headers['x-page']),
+    pageSize: toInt(headers['x-page-size']),
+  };
 }
 
 // ══════════════════════════════════════════════════════

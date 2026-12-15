@@ -3,9 +3,18 @@
  * Connects to /ws/voice/stream on AgriMax backend.
  */
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
-const WS_BASE_URL = BASE_URL.replace(/^http/, 'ws');
-const WS_STREAM_URL = `${WS_BASE_URL}/ws/voice/stream`;
+function resolveWsStreamUrl() {
+  const explicitWs = (import.meta.env.VITE_WS_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (explicitWs) return `${explicitWs}/ws/voice/stream`;
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (apiBase) return `${apiBase.replace(/^http/i, 'ws')}/ws/voice/stream`;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin.replace(/^http/i, 'ws')}/ws/voice/stream`;
+  }
+  return 'ws://localhost:8080/ws/voice/stream';
+}
+
+const WS_STREAM_URL = resolveWsStreamUrl();
 
 export class VoiceWebSocketClient {
   constructor({ onConnected, onStateChange, onResponse, onError, onSessionEnd } = {}) {

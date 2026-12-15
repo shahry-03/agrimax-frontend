@@ -487,7 +487,8 @@ export function useSpeech() {
       }
 
       try {
-        const res = await voiceApi.synthesizeSpeech(text, activeLang);
+        const ttsText = text.trim().slice(0, 2000);
+        const res = await voiceApi.synthesizeSpeech(ttsText, activeLang);
         const audioData = res?.data?.data;
         if (audioData?.base64) {
           cacheTtsAudio(text, activeLang, audioData.base64, audioData.format || 'audio/mpeg');

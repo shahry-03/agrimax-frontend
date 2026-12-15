@@ -113,6 +113,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [demoOtp, setDemoOtp] = useState('');
 
   const timerRef = useRef(null);
   const otpInputRef = useRef(null);
@@ -247,10 +248,19 @@ export function LoginPage() {
     setLoading(true);
     setError('');
     try {
-      await authApi.sendOtp(activePhone);
+      const res = await authApi.sendOtp(activePhone);
+      const returnedDemoOtp = res?.data?.data?.demoOtp || '';
+      setDemoOtp(returnedDemoOtp);
       setAwaitingOtp(true, activePhone);
       startCooldown();
-      toast.success(isUrdu ? 'OTP کوڈ بھیج دیا گیا ہے' : 'OTP has been sent to your phone');
+      if (returnedDemoOtp) {
+        toast.success(
+          isUrdu ? `ڈیمو موڈ OTP: ${returnedDemoOtp}` : `Demo Mode OTP: ${returnedDemoOtp}`,
+          { duration: 8000 }
+        );
+      } else {
+        toast.success(isUrdu ? 'OTP کوڈ بھیج دیا گیا ہے' : 'OTP has been sent to your phone');
+      }
     } catch (err) {
       setError(
         getErrorMessage(err, language) ||
@@ -294,6 +304,7 @@ export function LoginPage() {
         data.refreshToken
       );
       setAwaitingOtp(false, '');
+      setDemoOtp('');
       toast.success(isUrdu ? 'لاگ ان کامیاب!' : 'Login successful!');
     } catch (err) {
       setError(
@@ -598,6 +609,7 @@ export function LoginPage() {
   const handleChangeNumber = useCallback(() => {
     setAwaitingOtp(false, '');
     setOtp('');
+    setDemoOtp('');
     setError('');
     setTimeout(() => phoneInputRef.current?.focus(), 50);
   }, [setAwaitingOtp]);
@@ -679,7 +691,7 @@ export function LoginPage() {
                     ? (isUrdu ? 'بھیجا جا رہا ہے...' : 'Sending...')
                     : (isUrdu ? 'تصدیقی ای میل دوبارہ بھیجیں' : 'Resend Verification Email')}
                 </button>
-                {!import.meta.env.PROD && (
+                {!import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'false' && (
                   <button
                     type="button"
                     onClick={() => handleDevVerifyEmail(buyerEmail)}
@@ -801,6 +813,25 @@ export function LoginPage() {
                     {isUrdu ? 'کوڈ بھیجا گیا:' : 'Code sent to:'}{' '}
                     <strong className="text-slate-700 font-mono" dir="ltr">{activePhone}</strong>
                   </p>
+                  {demoOtp && (
+                    <div className="mb-3 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wide">
+                          {isUrdu ? 'ڈیمو موڈ OTP' : 'Demo Mode OTP'}
+                        </p>
+                        <p className="text-lg font-black font-mono tracking-widest text-amber-950" dir="ltr">
+                          {demoOtp}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setOtp(demoOtp)}
+                        className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                      >
+                        {isUrdu ? 'کوڈ بھریں' : 'Fill Code'}
+                      </button>
+                    </div>
+                  )}
                   <input
                     id={otpInputId}
                     ref={otpInputRef}
@@ -1031,7 +1062,7 @@ export function LoginPage() {
                     ? (isUrdu ? 'بھیجا جا رہا ہے...' : 'Sending...')
                     : (isUrdu ? 'تصدیقی ای میل دوبارہ بھیجیں' : 'Resend Verification Email')}
                 </button>
-                {!import.meta.env.PROD && (
+                {!import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'false' && (
                   <button
                     type="button"
                     onClick={() => handleDevVerifyEmail(buyerEmail)}

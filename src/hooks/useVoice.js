@@ -417,14 +417,14 @@ export function useVoice() {
     setProcessing(true);
     setError(null);
 
-    // ⚡ Setup AbortController with 30s timeout guard to prevent premature disconnect & Broken pipe
+    // ⚡ Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const timeoutId = setTimeout(() => {
       if (abortControllerRef.current === controller) {
         controller.abort();
       }
-    }, 30000);
+    }, 60000);
 
     const hint = preferredLangHint || undefined;
 
@@ -441,8 +441,8 @@ export function useVoice() {
       if (response?.error === 'TIMEOUT' || response?.isTimeout) {
         toast.error(
           language === 'ur'
-            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
-            : 'Request timed out (30s). Please try again.'
+            ? (response?.messageUr || 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔')
+            : (response?.messageEn || 'Request timed out. Please try again.')
         );
         return null;
       }
@@ -458,7 +458,7 @@ export function useVoice() {
         toast.error(
           language === 'ur'
             ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
-            : 'Request timed out (30s). Please try again.'
+            : 'Request timed out. Please try again.'
         );
         return null;
       }
@@ -594,14 +594,14 @@ export function useVoice() {
     setProcessing(true);
     setError(null);
 
-    // ⚡ Setup AbortController with 30s timeout guard
+    // ⚡ Setup AbortController with 60s timeout guard matching backend/Caddy timeouts
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const timeoutId = setTimeout(() => {
       if (abortControllerRef.current === controller) {
         controller.abort();
       }
-    }, 30000);
+    }, 60000);
 
     addMessage({ sender: 'user', text: trimmedText });
 
@@ -620,8 +620,8 @@ export function useVoice() {
       if (response?.error === 'TIMEOUT' || response?.isTimeout) {
         toast.error(
           language === 'ur'
-            ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
-            : 'Request timed out (30s). Please try again.'
+            ? (response?.messageUr || 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔')
+            : (response?.messageEn || 'Request timed out. Please try again.')
         );
         return null;
       }
@@ -636,7 +636,7 @@ export function useVoice() {
         toast.error(
           language === 'ur'
             ? 'درخواست کا وقت ختم ہو گیا۔ دوبارہ کوشش کریں۔'
-            : 'Request timed out (30s). Please try again.'
+            : 'Request timed out. Please try again.'
         );
         return null;
       }
@@ -746,7 +746,12 @@ export function useVoice() {
           });
         },
         onError: (errMsg) => {
-          const msgText = errMsg?.message || (language === 'ur' ? 'صوتی رابطے میں خرابی' : 'Voice stream error');
+          const msgText =
+            errMsg?.code === 'SERVER_BUSY'
+              ? (language === 'ur'
+                  ? 'صوتی سرور اس وقت مصروف ہے، براہ کرم تھوڑی دیر بعد کوشش کریں۔'
+                  : 'Voice server is busy, please try again shortly.')
+              : (errMsg?.message || (language === 'ur' ? 'صوتی رابطے میں خرابی' : 'Voice stream error'));
           if (errMsg?.code && errMsg.code !== 'EMPTY_TRANSCRIPT') {
             toast.error(msgText, { id: 'ws-voice-err' });
           }
