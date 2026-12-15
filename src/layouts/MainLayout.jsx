@@ -6,13 +6,22 @@ import {
   HiWallet,
   HiUser,
   HiMicrophone,
+  HiStop,
   HiHome,
 } from 'react-icons/hi2';
+import { useShallow } from 'zustand/react/shallow';
 import useChatStore from '../store/useChatStore';
+import useVoice from '../hooks/useVoice';
 import Header from '../components/layout/Header';
 import Sidebar from '../components/layout/Sidebar';
 import AIChatPanel from '../components/AIChatPanel';
 import VoiceAssistant from '../components/voice/VoiceAssistant';
+
+function formatDuration(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
 
 const MOBILE_NAV_ITEMS = [
   { path: '/', icon: HiHome, labelUr: 'ہوم', labelEn: 'Home' },
@@ -25,7 +34,28 @@ const MOBILE_NAV_ITEMS = [
 export function MainLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { language, isOpen, setOpen, toggleOpen, isRecording, isProcessing } = useChatStore();
+  const {
+    language,
+    isOpen,
+    setOpen,
+    isStartingRecording,
+    isRecording,
+    recordingDuration,
+    isProcessing,
+    continuousMode,
+  } = useChatStore(
+    useShallow((s) => ({
+      language: s.language,
+      isOpen: s.isOpen,
+      setOpen: s.setOpen,
+      isStartingRecording: s.isStartingRecording,
+      isRecording: s.isRecording,
+      recordingDuration: s.recordingDuration,
+      isProcessing: s.isProcessing,
+      continuousMode: s.continuousMode,
+    }))
+  );
+  const { startRecording, stopAndProcessAudio, stopContinuousSession } = useVoice();
   const isHomePage = location.pathname === '/';
 
   // Sync document dir & lang with Zustand language state
@@ -35,6 +65,19 @@ export function MainLayout() {
   }, [language]);
 
   const handleClosePopover = useCallback(() => setOpen(false), [setOpen]);
+
+  const handleMobileMicClick = useCallback(async () => {
+    if (continuousMode) {
+      stopContinuousSession();
+      return;
+    }
+    if (isProcessing || isStartingRecording) return;
+    if (isRecording) {
+      await stopAndProcessAudio();
+    } else {
+      await startRecording();
+    }
+  }, [continuousMode, isProcessing, isStartingRecording, isRecording, stopContinuousSession, stopAndProcessAudio, startRecording]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-emerald-600 selection:text-white antialiased">
@@ -97,20 +140,40 @@ export function MainLayout() {
             );
           })}
 
-          {/* Center Floating Voice/Chat Action Button */}
+          {/* Center Floating Direct Voice Mic Button */}
           <button
             type="button"
-            onClick={toggleOpen}
-            aria-label={language === 'ur' ? 'وائس چیٹ کھولیں' : 'Open voice assistant'}
-            className={`relative flex items-center justify-center w-14 h-14 -mt-8 rounded-full shadow-lg shadow-emerald-600/30 transition-all duration-300 touch-manipulation ${
-              isRecording 
-                ? 'bg-red-500 animate-pulse ring-4 ring-red-500/20' 
-                : isProcessing 
-                ? 'bg-amber-500 ring-4 ring-amber-500/20'
+            onClick={handleMobileMicClick}
+            disabled={!continuousMode && (isProcessing || isStartingRecording)}
+            aria-label={
+              isRecording
+                ? (language === 'ur' ? 'ریکارڈنگ بند کریں' : 'Stop recording')
+                : isStartingRecording
+                ? (language === 'ur' ? 'مائیک شروع ہو رہا ہے...' : 'Starting microphone...')
+                : isProcessing
+                ? (language === 'ur' ? 'تجزیہ ہو رہا ہے...' : 'Processing...')
+                : (language === 'ur' ? 'بول کر پوچھیں' : 'Tap to speak')
+            }
+            className={`relative flex items-center justify-center w-14 h-14 -mt-8 rounded-full shadow-lg shadow-emerald-600/30 transition-all duration-300 touch-manipulation cursor-pointer select-none ${
+              isRecording
+                ? 'bg-red-500 animate-pulse ring-4 ring-red-500/30'
+                : isStartingRecording || isProcessing
+                ? 'bg-amber-500 ring-4 ring-amber-500/20 cursor-wait'
                 : 'bg-gradient-to-br from-emerald-500 to-emerald-700 hover:scale-105 active:scale-95 ring-4 ring-white'
             }`}
           >
-            <HiMicrophone className="text-2xl text-white" />
+            {isRecording ? (
+              <div className="flex flex-col items-center justify-center leading-none">
+                <HiStop className="text-xl text-white" />
+                <span className="text-[9px] font-mono font-bold text-white mt-0.5">
+                  {formatDuration(recordingDuration)}
+                </span>
+              </div>
+            ) : isStartingRecording || isProcessing ? (
+              <div className="w-5 h-5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+            ) : (
+              <HiMicrophone className="text-2xl text-white" />
+            )}
           </button>
         </div>
       </nav>

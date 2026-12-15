@@ -53,8 +53,11 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
     language,
     setLanguage,
     clearChat,
+    isStartingRecording,
     isRecording,
     isProcessing,
+    error,
+    setError,
     awaitingOtp,
     pendingPhone,
     awaitingConfirmation,
@@ -103,7 +106,7 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
   };
 
   const handleToggleVoice = async () => {
-    if (isProcessing) return;
+    if (isProcessing || isStartingRecording) return;
     if (isRecording) {
       await stopAndProcessAudio();
     } else {
@@ -374,6 +377,27 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
         </div>
       )}
 
+      {/* ── Voice Error Banner ── */}
+      {error && (
+        <div className="shrink-0 px-3 py-2 bg-amber-50 border-t border-amber-200 text-amber-900 text-[11px] flex items-center justify-between gap-2">
+          <span className="font-semibold leading-snug">
+            {typeof error === 'string'
+              ? error
+              : language === 'ur'
+              ? error?.ur || error?.en
+              : error?.en || error?.ur}
+          </span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="p-1 hover:bg-amber-100 rounded-md text-amber-700 shrink-0 cursor-pointer touch-manipulation"
+            aria-label="Dismiss error"
+          >
+            <HiXMark className="text-xs" />
+          </button>
+        </div>
+      )}
+
       {/* ── Composer ── */}
       <div className={`shrink-0 bg-white border-t border-slate-100 min-w-0 ${isDrawer ? 'p-2.5' : 'p-3 sm:p-4'}`}>
         <div className="flex items-end gap-2.5 min-w-0">
@@ -382,7 +406,7 @@ export function AIChatPanel({ isDrawer = false, onClose }) {
             onStart={handleToggleVoice}
             onStop={handleToggleVoice}
             isRecording={isRecording}
-            disabled={isProcessing}
+            disabled={isProcessing || isStartingRecording}
             className="mb-0.5"
           />
 

@@ -380,6 +380,7 @@ export const useChatStore = create(
       // ─────────────────────────────────
       // Voice State
       // ─────────────────────────────────
+      isStartingRecording: false,
       isRecording: false,
       recordingDuration: 0,
       isProcessing: false,
@@ -390,12 +391,15 @@ export const useChatStore = create(
       continuousMode: false,
       awaitingConfirmation: false,
 
+      setStartingRecording: (isStartingRecording) =>
+        set({ isStartingRecording: Boolean(isStartingRecording) }),
+
       setRecording: (isRecording) => {
         const val = Boolean(isRecording);
         set({
           isRecording: val,
-          // Starting a new recording clears stale errors + resets timer
-          ...(val ? { error: null, recordingDuration: 0 } : {}),
+          // Starting a new recording clears stale errors + starting spinner + resets timer
+          ...(val ? { isStartingRecording: false, error: null, recordingDuration: 0 } : {}),
         });
       },
 
@@ -415,6 +419,7 @@ export const useChatStore = create(
       setError: (error) => {
         set({
           error,
+          isStartingRecording: false,
           isRecording: false,
           isProcessing: false,
           recordingDuration: 0,
@@ -428,6 +433,7 @@ export const useChatStore = create(
 
       resetVoiceState: () =>
         set({
+          isStartingRecording: false,
           isRecording: false,
           recordingDuration: 0,
           isProcessing: false,
@@ -463,6 +469,7 @@ export const useChatStore = create(
           language: 'ur',
           messages: fresh,
           isOpen: false,
+          isStartingRecording: false,
           isRecording: false,
           recordingDuration: 0,
           isProcessing: false,

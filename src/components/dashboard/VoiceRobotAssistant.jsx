@@ -19,8 +19,9 @@ import AIContextRenderer from '../AIContextRenderer';
  * Changes visual expression, antenna glow, and acoustic soundwaves
  * based on assistant state: 'idle' | 'listening' | 'processing' | 'speaking'
  */
-function AgriBotMascot({ state = 'idle', duration = 0 }) {
+function AgriBotMascot({ state = 'idle', duration = 0, isUrdu = true }) {
   const isListening = state === 'listening';
+  const isStarting = state === 'starting';
   const isProcessing = state === 'processing';
   const isSpeaking = state === 'speaking';
 
@@ -33,16 +34,16 @@ function AgriBotMascot({ state = 'idle', duration = 0 }) {
 
   return (
     <div className="relative flex flex-col items-center justify-center select-none py-2">
-      {/* ── Acoustic Pulse Rings (radiates during listening or speaking) ── */}
+      {/* ── Acoustic Pulse Rings (concentric absolute rings behind avatar) ── */}
       {(isListening || isSpeaking) && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div
-            className={`w-36 h-36 sm:w-44 sm:h-44 rounded-full border-2 animate-ping opacity-25 ${
+            className={`absolute w-36 h-36 sm:w-44 sm:h-44 shrink-0 rounded-full border-2 animate-ping opacity-25 ${
               isListening ? 'border-red-500' : 'border-[#16A34A]'
             }`}
           />
           <div
-            className={`w-44 h-44 sm:w-52 sm:h-52 rounded-full border-2 animate-pulse opacity-20 ${
+            className={`absolute w-44 h-44 sm:w-52 sm:h-52 shrink-0 rounded-full border-2 animate-pulse opacity-20 ${
               isListening ? 'border-red-400' : 'border-[#22C55E]'
             }`}
           />
@@ -235,26 +236,37 @@ function AgriBotMascot({ state = 'idle', duration = 0 }) {
       </div>
 
       {/* ── Live Active State Badge Under Robot ── */}
-      <div className="mt-2.5 flex items-center justify-center">
+          <div className="mt-2.5 flex items-center justify-center relative z-10">
         {isListening ? (
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-red-100 text-red-700 border border-red-200 text-xs font-bold animate-pulse">
             <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-ping" />
-            <span>سن رہے ہیں... ({formatTime(duration)}) بولیں</span>
+            <span>
+              {isUrdu
+                ? `سن رہے ہیں... (${formatTime(duration)}) بولیں`
+                : `Listening... (${formatTime(duration)}) speak`}
+            </span>
+          </div>
+        ) : isStarting ? (
+          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold">
+            <div className="w-3.5 h-3.5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+            <span>{isUrdu ? 'مائیک شروع ہو رہا ہے...' : 'Starting microphone...'}</span>
           </div>
         ) : isProcessing ? (
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold">
             <div className="w-3.5 h-3.5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
-            <span>ایگری میکس سوچ رہا ہے...</span>
+            <span>{isUrdu ? 'ایگری میکس سوچ رہا ہے...' : 'AgriMax is thinking...'}</span>
           </div>
         ) : isSpeaking ? (
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-100 text-[#166534] border border-emerald-200 text-xs font-bold">
-            <HiSpeakerWave className="text-sm text-[#166534] animate-bounce" />
-            <span>ایگری میکس بول رہا ہے...</span>
+            <HiSpeakerWave className="text-sm text-[#166534] animate-pulse" />
+            <span>{isUrdu ? 'ایگری میکس بول رہا ہے...' : 'AgriMax is speaking...'}</span>
           </div>
         ) : (
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F0FDF4] text-[#166534] border border-[#DCFCE7] text-xs font-medium">
             <span className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
-            <span>ایگری بوٹ تیار ہے — مائیک دبائیں</span>
+            <span>
+              {isUrdu ? 'ایگری بوٹ تیار ہے — مائیک دبائیں' : 'AgriBot ready — tap mic'}
+            </span>
           </div>
         )}
       </div>
@@ -273,6 +285,7 @@ export default function VoiceRobotAssistant() {
   // State from chat store
   const {
     messages,
+    isStartingRecording,
     isRecording,
     recordingDuration,
     isProcessing,
@@ -284,6 +297,7 @@ export default function VoiceRobotAssistant() {
   } = useChatStore(
     useShallow((state) => ({
       messages: state.messages,
+      isStartingRecording: state.isStartingRecording,
       isRecording: state.isRecording,
       recordingDuration: state.recordingDuration,
       isProcessing: state.isProcessing,
@@ -315,6 +329,8 @@ export default function VoiceRobotAssistant() {
   // Assistant status determination
   const robotState = isRecording
     ? 'listening'
+    : isStartingRecording
+    ? 'starting'
     : isProcessing
     ? 'processing'
     : isSpeaking
@@ -324,6 +340,11 @@ export default function VoiceRobotAssistant() {
   // Toggle voice recording
   const handleMicClick = async () => {
     if (continuousMode) {
+      if (wsState === 'IDLE') {
+        stopContinuousSession();
+        await startRecording();
+        return;
+      }
       if (isSpeaking || isProcessing) {
         interruptVoice();
       } else {
@@ -331,7 +352,7 @@ export default function VoiceRobotAssistant() {
       }
       return;
     }
-    if (isProcessing) return;
+    if (isProcessing || isStartingRecording) return;
     if (isRecording) {
       await stopAndProcessAudio();
     } else {
@@ -498,19 +519,23 @@ export default function VoiceRobotAssistant() {
 
       {/* ── Main Voice Centerpiece: Animated Robot Mascot & Audio Waves ── */}
       <div className="flex flex-col items-center justify-center py-2 sm:py-4">
-        <AgriBotMascot state={robotState} duration={recordingDuration} />
+        <AgriBotMascot state={robotState} duration={recordingDuration} isUrdu={isUrdu} />
 
         {/* Large Tactile Primary Microphone Button */}
         <div className="mt-4 flex flex-col items-center">
           <button
             type="button"
             onClick={handleMicClick}
-            disabled={isProcessing}
+            disabled={isProcessing || isStartingRecording}
             aria-label={
               isRecording
                 ? isUrdu
                   ? 'ریکارڈنگ بند کریں'
                   : 'Stop recording'
+                : isStartingRecording
+                ? isUrdu
+                  ? 'مائیک شروع ہو رہا ہے...'
+                  : 'Starting microphone...'
                 : isUrdu
                 ? 'بول کر پوچھیں'
                 : 'Tap to speak'
@@ -518,16 +543,16 @@ export default function VoiceRobotAssistant() {
             className={`w-20 h-20 sm:w-22 sm:h-22 rounded-full flex items-center justify-center transition-all duration-300 shadow-md cursor-pointer select-none touch-manipulation active:scale-95 ${
               isRecording
                 ? 'bg-[#DC2626] text-white ring-8 ring-red-200 animate-pulse scale-105'
-                : isProcessing
+                : isStartingRecording || isProcessing
                 ? 'bg-slate-200 text-slate-400 cursor-wait'
                 : isSpeaking
-                ? 'bg-[#15803D] text-white ring-6 ring-emerald-200 animate-bounce [animation-duration:1.5s]'
+                ? 'bg-[#15803D] text-white ring-6 ring-emerald-200'
                 : 'bg-[#166534] hover:bg-[#14532D] text-white hover:scale-105 hover:shadow-lg ring-4 ring-[#DCFCE7]'
             }`}
           >
             {isRecording ? (
               <HiStop className="text-3xl sm:text-4xl" />
-            ) : isProcessing ? (
+            ) : isStartingRecording || isProcessing ? (
               <div className="w-8 h-8 border-3 border-[#166534] border-t-transparent rounded-full animate-spin" />
             ) : isSpeaking ? (
               <HiSpeakerWave className="text-3xl sm:text-4xl animate-pulse" />
@@ -542,6 +567,10 @@ export default function VoiceRobotAssistant() {
               ? isUrdu
                 ? 'سن رہے ہیں... بولنا ختم کر کے دوبارہ دبائیں'
                 : 'Listening... Tap again when finished speaking'
+              : isStartingRecording
+              ? isUrdu
+                ? 'مائیکروفون شروع ہو رہا ہے...'
+                : 'Starting microphone...'
               : isProcessing
               ? isUrdu
                 ? 'آپ کی بات کا جواب تیار ہو رہا ہے...'
@@ -628,11 +657,11 @@ export default function VoiceRobotAssistant() {
               key={idx}
               type="button"
               onClick={() => handlePromptClick(p.query)}
-              disabled={isProcessing || isRecording}
-              className="px-3 py-2.5 rounded-xl bg-white hover:bg-[#F0FDF4] border border-[#E2E8F0] hover:border-[#166534] text-[#1F2937] hover:text-[#166534] transition-all text-xs font-bold shadow-2xs hover:shadow-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 min-h-[44px]"
+              disabled={isProcessing || isRecording || isStartingRecording}
+              className="px-2.5 sm:px-3 py-2.5 rounded-xl bg-white hover:bg-[#F0FDF4] border border-[#E2E8F0] hover:border-[#166534] text-[#1F2937] hover:text-[#166534] transition-all text-[11px] sm:text-xs font-bold shadow-2xs hover:shadow-xs flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation active:scale-95 min-h-[44px]"
             >
-              <span className="text-base">{p.icon}</span>
-              <span className="truncate">{p.label}</span>
+              <span className="text-base shrink-0">{p.icon}</span>
+              <span className="leading-tight whitespace-normal text-center">{p.label}</span>
             </button>
           ))}
         </div>

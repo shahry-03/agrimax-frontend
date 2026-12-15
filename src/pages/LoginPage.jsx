@@ -65,17 +65,23 @@ export function LoginPage() {
     awaitingOtp,
     pendingPhone,
     setAwaitingOtp,
+    isStartingRecording,
     isRecording,
     recordingDuration,
     isProcessing,
+    voiceError,
+    setVoiceError,
   } = useChatStore(
     useShallow((s) => ({
       awaitingOtp: s.awaitingOtp,
       pendingPhone: s.pendingPhone,
       setAwaitingOtp: s.setAwaitingOtp,
+      isStartingRecording: s.isStartingRecording,
       isRecording: s.isRecording,
       recordingDuration: s.recordingDuration,
       isProcessing: s.isProcessing,
+      voiceError: s.error,
+      setVoiceError: s.setError,
     }))
   );
 
@@ -220,7 +226,7 @@ export function LoginPage() {
 
   // Farmer Voice Toggle
   const handleVoiceToggle = useCallback(async () => {
-    if (isProcessing) return;
+    if (isProcessing || isStartingRecording) return;
     try {
       if (isRecording) {
         await stopAndProcessAudio();
@@ -230,7 +236,7 @@ export function LoginPage() {
     } catch (err) {
       console.error('[LoginPage] Voice error:', err);
     }
-  }, [isProcessing, isRecording, stopAndProcessAudio, startRecording]);
+  }, [isProcessing, isStartingRecording, isRecording, stopAndProcessAudio, startRecording]);
 
   // Farmer Send OTP
   const handleSendOtp = useCallback(async (e) => {
@@ -733,18 +739,39 @@ export function LoginPage() {
                     onStart={handleVoiceToggle}
                     onStop={handleVoiceToggle}
                     isRecording={isRecording}
-                    disabled={isProcessing || loading}
+                    disabled={isProcessing || isStartingRecording || loading}
                   />
                 </div>
                 <p className="text-[11px] text-slate-500 mt-3 font-medium">
                   {isRecording
                     ? (isUrdu ? `🎤 ریکارڈ ہو رہا ہے (${recordingDuration}s)...` : `🎤 Recording (${recordingDuration}s)...`)
+                    : isStartingRecording
+                    ? (isUrdu ? '🎙️ مائیکروفون شروع ہو رہا ہے...' : '🎙️ Starting microphone...')
                     : isProcessing
                     ? (isUrdu ? '⏳ تجزیہ ہو رہا ہے...' : '⏳ Processing voice...')
                     : step === 'otp'
                     ? (isUrdu ? 'مائیک دبا کر اپنا OTP کوڈ بولیں' : 'Tap mic to speak your OTP')
                     : (isUrdu ? 'مائیک دبا کر اپنا نمبر بولیں' : 'Tap mic to speak your phone number')}
                 </p>
+                {voiceError && (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-medium flex items-center justify-between gap-2 text-start">
+                    <span>
+                      {typeof voiceError === 'string'
+                        ? voiceError
+                        : isUrdu
+                        ? voiceError?.ur || voiceError?.en
+                        : voiceError?.en || voiceError?.ur}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceError(null)}
+                      className="p-1 hover:bg-amber-100 rounded-md text-amber-700 shrink-0 cursor-pointer touch-manipulation"
+                      aria-label="Dismiss voice error"
+                    >
+                      <HiOutlineXMark className="text-sm" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 

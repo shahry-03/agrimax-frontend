@@ -213,6 +213,17 @@ export const useAppStore = create(
         safeStorage.set(STORAGE_KEYS.LANG, lang);
         applyDirToDocument(lang);
         set({ language: lang });
+
+        // Broadcast so useChatStore and other listeners stay in sync
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(
+              new CustomEvent('agrimax:language-changed', {
+                detail: { language: lang },
+              })
+            );
+          } catch {}
+        }
       },
 
       // ─────────────────────────────────
@@ -455,6 +466,17 @@ export const useAppStore = create(
 // ══════════════════════════════════════════════════════
 if (typeof window !== 'undefined' && !window.__agrimax_store_listeners_registered__) {
   window.__agrimax_store_listeners_registered__ = true;
+
+  // Keep useAppStore synced when useChatStore.setLanguage dispatches language-changed
+  window.addEventListener('agrimax:language-changed', (e) => {
+    const lang = e.detail?.language;
+    if (!lang || !VALID_LANGS.includes(lang)) return;
+    if (useAppStore.getState().language !== lang) {
+      safeStorage.set(STORAGE_KEYS.LANG, lang);
+      applyDirToDocument(lang);
+      useAppStore.setState({ language: lang });
+    }
+  });
 
   // ✅ api.js dispatches this when refresh token fails
   window.addEventListener('agrimax:session-expired', () => {

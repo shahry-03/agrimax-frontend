@@ -23,6 +23,7 @@ export function VoiceButton({
   size = 'md', // 'sm' | 'md' | 'lg'
 }) {
   const {
+    isStartingRecording,
     isRecording: storeIsRecording,
     recordingDuration,
     isProcessing,
@@ -30,9 +31,10 @@ export function VoiceButton({
   } = useChatStore();
 
   const activeRecording = propIsRecording !== undefined ? propIsRecording : storeIsRecording;
+  const isBusy = disabled || isProcessing || isStartingRecording;
 
   const handleClick = () => {
-    if (disabled || isProcessing) return;
+    if (isBusy) return;
     if (activeRecording) {
       if (onStop) onStop();
     } else {
@@ -64,16 +66,18 @@ export function VoiceButton({
       <button
         type="button"
         onClick={handleClick}
-        disabled={disabled || isProcessing}
+        disabled={isBusy}
         aria-label={
           activeRecording
             ? language === 'ur' ? 'ریکارڈنگ بند کریں' : 'Stop recording'
+            : isStartingRecording
+            ? language === 'ur' ? 'مائیک شروع ہو رہا ہے...' : 'Starting microphone...'
             : language === 'ur' ? 'بولنے کے لیے دبائیں' : 'Press to speak'
         }
         className={`relative z-10 ${sizeClasses} rounded-full flex flex-col items-center justify-center text-white shadow-lg transition-all duration-300 transform active:scale-95 cursor-pointer select-none touch-manipulation focus:outline-none focus:ring-4 focus:ring-offset-2 ${
           activeRecording
             ? 'bg-gradient-to-br from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 focus:ring-red-500/30 shadow-red-500/30 scale-105'
-            : isProcessing
+            : isProcessing || isStartingRecording
             ? 'bg-gradient-to-br from-amber-500 to-amber-600 cursor-wait opacity-90 shadow-amber-500/30 focus:ring-amber-500/30'
             : 'bg-gradient-to-br from-emerald-500 to-emerald-700 hover:from-emerald-600 hover:to-emerald-800 focus:ring-emerald-500/30 shadow-emerald-500/30 hover:-translate-y-0.5'
         }`}
@@ -85,7 +89,7 @@ export function VoiceButton({
               {formatDuration(recordingDuration)}
             </span>
           </div>
-        ) : isProcessing ? (
+        ) : isProcessing || isStartingRecording ? (
           <div className="flex flex-col items-center justify-center gap-1">
             <div className={`${size === 'sm' ? 'w-4 h-4' : 'w-5 h-5'} border-2 border-white/30 border-t-white rounded-full animate-spin`} />
           </div>

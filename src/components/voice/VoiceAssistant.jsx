@@ -41,6 +41,7 @@ export default function VoiceAssistant() {
   const {
     messages,
     isOpen: isChatOpen,
+    isStartingRecording,
     isRecording,
     recordingDuration,
     isProcessing,
@@ -51,6 +52,7 @@ export default function VoiceAssistant() {
     useShallow((s) => ({
       messages: s.messages,
       isOpen: s.isOpen,
+      isStartingRecording: s.isStartingRecording,
       isRecording: s.isRecording,
       recordingDuration: s.recordingDuration,
       isProcessing: s.isProcessing,
@@ -88,14 +90,14 @@ export default function VoiceAssistant() {
     !isProcessing &&
     latestAssistant.id !== dismissedMsgId;
 
-  const showStatusPill = !continuousMode && (isRecording || isProcessing);
+  const showStatusPill = !continuousMode && (isStartingRecording || isRecording || isProcessing);
 
   const handleToggleMic = async () => {
     if (continuousMode) {
       stopContinuousSession();
       return;
     }
-    if (isProcessing) return;
+    if (isProcessing || isStartingRecording) return;
     if (isRecording) {
       await stopAndProcessAudio();
     } else {
@@ -218,7 +220,9 @@ export default function VoiceAssistant() {
             <>
               <div className="w-3.5 h-3.5 border-2 border-emerald-200 border-t-emerald-600 rounded-full animate-spin" />
               <span className="text-emerald-700">
-                {language === 'ur' ? 'تجزیہ ہو رہا ہے...' : 'Thinking...'}
+                {isStartingRecording
+                  ? language === 'ur' ? 'مائیک شروع ہو رہا ہے...' : 'Starting mic...'
+                  : language === 'ur' ? 'تجزیہ ہو رہا ہے...' : 'Thinking...'}
               </span>
             </>
           )}
@@ -261,26 +265,26 @@ export default function VoiceAssistant() {
         <button
           type="button"
           onClick={handleToggleMic}
-          disabled={!continuousMode && isProcessing}
+          disabled={!continuousMode && (isProcessing || isStartingRecording)}
           aria-label="Talk to AgriMax voice assistant"
           title={
             isRecording
               ? (language === 'ur' ? 'ریکارڈنگ روکیں' : 'Stop recording')
               : (language === 'ur' ? 'مائیک سے بات کریں' : 'Talk to AgriMax')
           }
-          className={`relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white shadow-lg transition-all duration-200 cursor-pointer select-none touch-manipulation active:scale-95 ${
+          className={`hidden lg:flex relative w-14 h-14 rounded-full items-center justify-center text-white shadow-lg transition-all duration-200 cursor-pointer select-none touch-manipulation active:scale-95 ${
             continuousMode
               ? 'bg-gradient-to-br from-teal-600 to-emerald-700 border border-emerald-400 ring-4 ring-emerald-500/30'
               : isRecording
               ? 'bg-gradient-to-br from-red-600 to-red-700 border border-red-400 ring-4 ring-red-500/30 scale-105'
-              : isProcessing
+              : isStartingRecording || isProcessing
               ? 'bg-gradient-to-br from-amber-500 to-amber-600 border border-amber-400 cursor-wait opacity-90'
               : 'bg-gradient-to-br from-[#065F38] to-[#0B854D] hover:from-[#054E2E] hover:to-[#096B3E] border border-emerald-400/30 hover:scale-105'
           }`}
         >
           {isRecording ? (
             <HiStop className="text-xl sm:text-2xl animate-pulse" />
-          ) : isProcessing ? (
+          ) : isStartingRecording || isProcessing ? (
             <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
           ) : (
             <HiMicrophone className="text-xl sm:text-2xl" />
